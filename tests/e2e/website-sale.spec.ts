@@ -1,5 +1,8 @@
 import { expect, test } from "@playwright/test";
 import { openShopWithWidget, signIn } from "./helpers";
+import { resetDemoStock } from "./helpers";
+
+test.beforeAll(resetDemoStock);
 
 test("a visitor asks on the website chat, buys, pays, and the owner sees it", async ({ page, context }) => {
   await openShopWithWidget(page);

@@ -1,6 +1,9 @@
 import { randomUUID } from "node:crypto";
 import { and, eq, sql } from "drizzle-orm";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+
+// Route handlers read request headers (rate limits); give them an empty request scope.
+vi.mock("next/headers", () => ({ headers: async () => new Headers(), cookies: async () => ({ get: () => undefined }) }));
 import { db, pool, schema } from "@/db";
 import { runAgent } from "@/lib/agent/engine";
 import { readPlaybook } from "@/lib/agent/playbook";
@@ -49,6 +52,21 @@ describe("approval mode", () => {
     expect(sent.status).toBe("queued");
     const jobs = await db.execute(sql`select count(*)::int as n from jobs where kind = 'message.send' and payload->>'messageId' = ${d.id}`);
     expect(Number(jobs.rows[0].n)).toBe(1);
+  });
+
+  it("the website chat never shows a draft to the customer", async () => {
+    await setMode("approve_all");
+    const visitor = v();
+    const conv = await say(visitor, "How much is the Kestrel pickup?");
+    const { GET } = await import("@/app/api/widget/[key]/messages/route");
+    const read = async () => (await (await GET(new Request(`http://x/api/widget/${key}/messages?visitor=${visitor}`), { params: Promise.resolve({ key }) })).json()) as { messages: Array<{ from: string; text: string }>; typing: boolean };
+    let r = await read();
+    expect(r.messages.filter((m) => m.from !== "you")).toHaveLength(0);
+    expect(r.typing).toBe(false);
+    const [d] = await drafts(conv);
+    await approveDraft(d.id, biz, userId);
+    r = await read();
+    expect(r.messages.some((m) => m.text.includes("₦20,000,000"))).toBe(true);
   });
 
   it("an edited approval becomes a suggested answer for the agent to learn", async () => {

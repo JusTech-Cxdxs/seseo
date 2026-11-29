@@ -1,5 +1,8 @@
 import { expect, test } from "@playwright/test";
 import { makeApiKey, metaSignature, signIn, WA_PHONE_ID } from "./helpers";
+import { resetDemoStock } from "./helpers";
+
+test.beforeAll(resetDemoStock);
 
 test("WhatsApp: Meta's webhook check, signed messages in, agent reply out", async ({ request, page }) => {
   const challenge = await request.get(`/api/webhooks/meta?hub.mode=subscribe&hub.verify_token=${process.env.META_VERIFY_TOKEN ?? "local-verify-token"}&hub.challenge=12345`);

@@ -208,7 +208,7 @@ async function planNudge(ctx: NonNullable<Awaited<ReturnType<typeof loadContext>
 async function modelReply(ctx: NonNullable<Awaited<ReturnType<typeof loadContext>>>, text: string, lang: ReturnType<typeof detectLanguage>) {
   const system = systemPrompt(ctx, lang);
   const messages: LlmMessage[] = [];
-  for (const m of ctx.history.slice(-16)) {
+  for (const m of ctx.history.slice(-16).filter((x) => x.status !== "draft")) {
     const role = m.direction === "in" ? "user" : "assistant";
     const content = m.direction === "in" ? `<customer>${m.body}</customer>` : m.body;
     const last = messages.at(-1);

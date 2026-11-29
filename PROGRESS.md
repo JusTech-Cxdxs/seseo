@@ -76,3 +76,12 @@ Later: ads, LinkedIn.
 - Remind mode stays the default until TikTok audits the app (DECISIONS.md #12). DMs/comments via TikTok's Business API are beta (#13).
 - Tests: `tests/integration/tiktok.test.ts`.
 - Needs from you: a TikTok developer app (client key/secret in `TIKTOK_CLIENT_KEY`/`TIKTOK_CLIENT_SECRET`, redirect URI `<APP_URL>/api/oauth/tiktok/callback`) and its audit.
+
+### Verification pass after steps 1–8
+- Full browser suite on a production build: 12 tests, including a new **approval-mode test** (agent drafts → owner edits and approves → customer receives it).
+- Bugs found by the tests and fixed:
+  - the **website chat showed unapproved drafts** to the customer (now hidden, together with discarded/failed replies; no endless "typing…" while a draft waits);
+  - the agent's own history could include an unsent draft (now excluded);
+  - with no business picked, the dashboard could open a **different business** after data changed (now always the oldest first);
+  - the agent offered **"Buy now" on out-of-stock items** (now says it's out of stock, suggests an in-stock alternative in the same category, remembers they're waiting).
+- Known, not fixed: a rare React hydration warning (#418) on `/app/customers`, seen in 2 of ~6 full runs, never in isolation or in development mode; no visible effect. CI retries once.

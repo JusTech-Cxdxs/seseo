@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, gte, inArray, ne } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, ne, notInArray } from "drizzle-orm";
 import { db, schema } from "@/db";
 import { readPlaybook, type Playbook } from "./playbook";
 
@@ -15,7 +15,7 @@ export async function loadContext(conversationId: string) {
     db.select().from(schema.contacts).where(eq(schema.contacts.id, conv.contactId)),
   ]);
   const [history, facts, products, knowledge, orders, bookings, bookingTypes, otherChannels] = await Promise.all([
-    db.select().from(schema.messages).where(eq(schema.messages.conversationId, conversationId)).orderBy(desc(schema.messages.createdAt)).limit(24),
+    db.select().from(schema.messages).where(and(eq(schema.messages.conversationId, conversationId), notInArray(schema.messages.status, ["discarded"]))).orderBy(desc(schema.messages.createdAt)).limit(24),
     db.select().from(schema.contactFacts).where(eq(schema.contactFacts.contactId, conv.contactId)).orderBy(desc(schema.contactFacts.createdAt)).limit(40),
     db.select().from(schema.products).where(and(eq(schema.products.businessId, businessId), eq(schema.products.active, true))).orderBy(asc(schema.products.name)).limit(400),
     db.select().from(schema.knowledge).where(and(eq(schema.knowledge.businessId, businessId), eq(schema.knowledge.approved, true))).limit(200),

@@ -128,6 +128,15 @@ describe("a customer buys through website chat (agent on rules, no model key)", 
     expect((await lastOut(c3)).body).toMatch(/not available/);
   });
 
+  it("doesn't offer to sell something that is out of stock", async () => {
+    await db.update(schema.products).set({ stock: 0 }).where(eq(schema.products.id, A.pickupId));
+    const conv = await say(A.webKey, visitor(), "How much is the Ranger pickup?");
+    const m = await lastOut(conv);
+    expect(m.body).toMatch(/out of stock/);
+    expect((m.meta.buttons as Array<{ id: string }>).map((b) => b.id)).not.toContain(`buy:${A.pickupId}`);
+    await db.update(schema.products).set({ stock: 3 }).where(eq(schema.products.id, A.pickupId));
+  });
+
   it("remembers what the customer shares", async () => {
     const v = visitor();
     const conv = await say(A.webKey, v, "Hello, my birthday is 14th March and I prefer white. Budget is ₦30m");

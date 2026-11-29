@@ -128,13 +128,19 @@ export async function offlineReply(ctx: Ctx, text: string, lang: Lang, buttonId?
     await call("remember_fact", { label: "Interested in", value: products[0].id, kind: "intent" });
     const lines = products.map((p) => `• ${p.name}: ${formatMoney(p.price, cur)}${p.stock === 0 ? " (out of stock)" : ""}`);
     const first = products[0];
+    const soldOut = first.stock === 0;
+    const alternative = soldOut ? ctx.products.find((p) => p.id !== first.id && p.category === first.category && p.stock !== 0) : undefined;
     const buttons = [
-      { id: `buy:${first.id}`, title: "Buy now" },
+      ...(soldOut ? (alternative ? [{ id: `buy:${alternative.id}`, title: `Buy ${alternative.name}`.slice(0, 20) }] : []) : [{ id: `buy:${first.id}`, title: "Buy now" }]),
       ...(first.bookingKind && ctx.bookingTypes.some((b) => b.key === first.bookingKind) ? [{ id: `book:${first.bookingKind}`, title: ctx.bookingTypes.find((b) => b.key === first.bookingKind)!.name.slice(0, 20) }] : []),
       { id: "human", title: "Talk to a person" },
     ];
     const detail = Object.entries(first.attributes).slice(0, 3).map(([k, v]) => `${k}: ${v}`).join(", ");
-    return done(`${lines.join("\n")}${detail ? `\n\n${first.name} — ${detail}.` : ""}\n\nWould you like to go ahead?`, { buttons, attachments: first.images[0] ? [{ type: "image", url: first.images[0] }] : undefined });
+    const ask = soldOut
+      ? `\n\n${first.name} is out of stock right now.${alternative ? ` ${alternative.name} is available at ${formatMoney(alternative.price, cur)}.` : ""} A colleague can tell you when it's back.`
+      : "\n\nWould you like to go ahead?";
+    if (soldOut) await call("remember_fact", { label: "Waiting for stock", value: first.name, kind: "intent" });
+    return done(`${lines.join("\n")}${detail ? `\n\n${first.name} — ${detail}.` : ""}${ask}`, { buttons, attachments: first.images[0] ? [{ type: "image", url: first.images[0] }] : undefined });
   }
 
   const kb = searchKnowledge(ctx.knowledge, text, 1)[0];

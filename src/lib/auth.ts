@@ -1,6 +1,6 @@
 import "server-only";
 import bcrypt from "bcryptjs";
-import { eq, sql } from "drizzle-orm";
+import { asc, eq, sql } from "drizzle-orm";
 import { jwtVerify, SignJWT } from "jose";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
@@ -72,7 +72,12 @@ export const currentWorkspace = cache(async () => {
     .innerJoin(schema.accounts, eq(schema.accounts.id, schema.memberships.accountId))
     .where(eq(schema.memberships.userId, user.id));
   if (!ms.length) return { user, membership: null, account: null, business: null, businesses: [], role: "viewer" as string };
-  const all = await db.select().from(schema.businesses).where(sql`${schema.businesses.accountId} in (${sql.join(ms.map((x) => sql`${x.a.id}`), sql`, `)})`);
+  // Oldest first, so the default business never changes under the person.
+  const all = await db
+    .select()
+    .from(schema.businesses)
+    .where(sql`${schema.businesses.accountId} in (${sql.join(ms.map((x) => sql`${x.a.id}`), sql`, `)})`)
+    .orderBy(asc(schema.businesses.createdAt), asc(schema.businesses.name));
   const allowed = all.filter((b) => {
     const m = ms.find((x) => x.a.id === b.accountId)!.m;
     return !m.businessIds.length || m.businessIds.includes(b.id);

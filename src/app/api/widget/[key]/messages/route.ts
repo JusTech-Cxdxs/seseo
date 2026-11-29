@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { and, asc, eq, gt } from "drizzle-orm";
+import { and, asc, eq, gt, notInArray } from "drizzle-orm";
 import { z } from "zod";
 import { db, schema } from "@/db";
 import { findChannel, handleInbound } from "@/lib/conversations";
@@ -51,7 +51,8 @@ export async function GET(req: Request, { params }: { params: Promise<{ key: str
   const rows = await db
     .select({ id: schema.messages.id, direction: schema.messages.direction, author: schema.messages.author, body: schema.messages.body, meta: schema.messages.meta, attachments: schema.messages.attachments, createdAt: schema.messages.createdAt })
     .from(schema.messages)
-    .where(and(eq(schema.messages.conversationId, conv.id), after ? gt(schema.messages.createdAt, new Date(after)) : undefined))
+    // Unapproved drafts and discarded replies are for the team only.
+    .where(and(eq(schema.messages.conversationId, conv.id), notInArray(schema.messages.status, ["draft", "discarded", "failed"]), after ? gt(schema.messages.createdAt, new Date(after)) : undefined))
     .orderBy(asc(schema.messages.createdAt))
     .limit(100);
   // Delivered as soon as the widget fetched them.
@@ -59,7 +60,7 @@ export async function GET(req: Request, { params }: { params: Promise<{ key: str
   return Response.json(
     {
       config: publicConfig(ch),
-      typing: conv.mode === "ai" && rows.at(-1)?.direction === "in",
+      typing: conv.mode === "ai" && conv.status !== "awaiting_approval" && rows.at(-1)?.direction === "in",
       messages: rows.map((r) => ({
         id: r.id,
         from: r.direction === "in" ? "you" : r.author === "human" ? "team" : "agent",

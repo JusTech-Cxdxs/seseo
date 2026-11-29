@@ -38,3 +38,11 @@ export async function makeApiKey(scopes: string[]) {
   await pool.end();
   return key;
 }
+
+/** Every run "buys" stock; put the demo stock back so runs don't depend on each other. */
+export async function resetDemoStock() {
+  const pool = db();
+  await pool.query("update products set stock = 9 where stock is not null and business_id in (select id from businesses where name = 'Eko Motors')");
+  await pool.query("delete from rate_limits");
+  await pool.end();
+}
