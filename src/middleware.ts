@@ -1,0 +1,46 @@
+import { NextResponse, type NextRequest } from "next/server";
+
+/**
+ * Every page gets a per-request nonce and a strict Content Security Policy. The dashboard (/app) needs a
+ * session cookie; pages still verify the session properly on the server.
+ */
+export function middleware(req: NextRequest) {
+  const { pathname } = req.nextUrl;
+  const isApp = pathname.startsWith("/app") || pathname.startsWith("/onboarding") || pathname.startsWith("/partners/dashboard");
+  if (isApp && !req.cookies.get("seseo") && !req.cookies.get("__Host-seseo")) {
+    const url = req.nextUrl.clone();
+    url.pathname = "/login";
+    url.search = `?next=${encodeURIComponent(pathname)}`;
+    return NextResponse.redirect(url);
+  }
+  const nonce = btoa(crypto.randomUUID());
+  const dev = process.env.NODE_ENV !== "production";
+  const csp = [
+    "default-src 'self'",
+    `script-src 'self' 'nonce-${nonce}' 'strict-dynamic'${dev ? " 'unsafe-eval'" : ""}`,
+    "style-src 'self' 'unsafe-inline'",
+    "img-src 'self' data: blob: https:",
+    "media-src 'self' blob: https:",
+    "font-src 'self' data:",
+    `connect-src 'self'${dev ? " ws:" : ""}`,
+    "frame-ancestors 'none'",
+    "base-uri 'self'",
+    "form-action 'self' https://checkout.paystack.com https://checkout.flutterwave.com",
+    "object-src 'none'",
+    ...(dev ? [] : ["upgrade-insecure-requests"]),
+  ].join("; ");
+  const h = new Headers(req.headers);
+  h.set("x-nonce", nonce);
+  h.set("content-security-policy", csp);
+  const res = NextResponse.next({ request: { headers: h } });
+  res.headers.set("Content-Security-Policy", csp);
+  if (isApp) {
+    res.headers.set("X-Robots-Tag", "noindex, nofollow");
+    res.headers.set("Cache-Control", "no-store");
+  }
+  return res;
+}
+
+export const config = {
+  matcher: [{ source: "/((?!_next/static|_next/image|api/|widget.js|favicon.ico|robots.txt|sitemap.xml).*)", missing: [{ type: "header", key: "next-router-prefetch" }] }],
+};
