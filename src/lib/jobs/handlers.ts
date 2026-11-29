@@ -6,7 +6,7 @@ import { buildBrief, businessesDueForBrief } from "@/lib/brief";
 import { parseMeta } from "@/lib/channels/meta";
 import { parseEmail, parseTelegram, parseTikTok } from "@/lib/channels/others";
 import type { InboundEvent } from "@/lib/channels/types";
-import { deliver, handleInbound } from "@/lib/conversations";
+import { deliver, enrichContact, handleInbound } from "@/lib/conversations";
 import { dueFollowUps, planBirthdays, runFollowUp } from "@/lib/followups";
 import { notifyOwner } from "@/lib/notify";
 import { publishPost } from "@/lib/posts";
@@ -49,6 +49,9 @@ export async function runJob(job: ClaimedJob) {
       return;
     case "conversion.send":
       await sendConversion(String(p.orderId));
+      return;
+    case "contact.enrich":
+      await enrichContact(String(p.contactId), String(p.channelId), String(p.handle));
       return;
     case "sweep":
       await sweep();

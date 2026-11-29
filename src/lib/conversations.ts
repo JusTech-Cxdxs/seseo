@@ -3,6 +3,7 @@ import { db, schema } from "@/db";
 import { adapter, contextOf, inWindow, type InboundComment, type InboundEvent, type InboundMessage, type OutboundMessage } from "@/lib/channels";
 import { ChannelError } from "@/lib/channels/types";
 import { emit } from "@/lib/events";
+import { recordPricing } from "@/lib/whatsapp-costs";
 import { normalizePhone } from "@/lib/phone";
 import { enqueue } from "@/lib/queue";
 import { extractFacts } from "@/lib/agent/memory";
@@ -82,6 +83,9 @@ export async function resolveContact(
       return { contact: c, created: false };
     }
   }
+  if (created && !contact.name && (channel.kind === "instagram" || channel.kind === "messenger")) {
+    await enqueue("contact.enrich", { contactId: contact.id, channelId: channel.id, handle: from.handle }, { businessId: channel.businessId, dedupeKey: `enrich:${contact.id}` });
+  }
   if (created) await emit(channel.businessId, "contact.created", { contactId: contact.id, name: contact.name, phone: contact.phone, email: contact.email, channel: channel.kind });
   return { contact, created };
 }
@@ -111,10 +115,20 @@ export async function handleInbound(ev: InboundEvent): Promise<{ conversationId?
   await db.update(schema.channels).set({ lastEventAt: new Date() }).where(eq(schema.channels.id, channel.id));
 
   if (ev.type === "status") {
+    // Statuses can arrive out of order (read before delivered): only move forward, except to failed.
+    const order = ["queued", "sent", "delivered", "read"];
+    const later = order.slice(order.indexOf(ev.status) + 1);
     await db
       .update(schema.messages)
       .set({ status: ev.status, error: ev.error ?? null })
-      .where(and(eq(schema.messages.channelId, channel.id), eq(schema.messages.externalId, ev.externalId)));
+      .where(
+        and(
+          eq(schema.messages.channelId, channel.id),
+          eq(schema.messages.externalId, ev.externalId),
+          ev.status === "failed" ? undefined : sql`${schema.messages.status} not in (${sql.join([...later, "failed"].map((x) => sql`${x}`), sql`, `)})`,
+        ),
+      );
+    if (ev.pricing) await recordPricing(channel.id, ev.externalId, ev.pricing, ev.recipient);
     return {};
   }
   return ev.type === "comment" ? storeComment(channel, ev) : storeMessage(channel, ev);
@@ -346,4 +360,36 @@ export async function handoff(conversationId: string, reason: string, priority =
     .returning();
   if (conv) await emit(conv.businessId, "conversation.handoff", { conversationId, contactId: conv.contactId, reason, priority });
   return conv;
+}
+
+/** The contact.enrich job: fill in an Instagram/Messenger sender's name from the platform. */
+export async function enrichContact(contactId: string, channelId: string, handle: string) {
+  const [[contact], [channel]] = await Promise.all([
+    db.select().from(schema.contacts).where(eq(schema.contacts.id, contactId)),
+    db.select().from(schema.channels).where(eq(schema.channels.id, channelId)),
+  ]);
+  if (!contact || !channel || contact.name) return;
+  const { fetchProfile } = await import("@/lib/channels/meta");
+  const { contextOf } = await import("@/lib/channels");
+  const p = await fetchProfile(contextOf(channel), handle);
+  const name = p.name ?? (p.username ? `@${p.username}` : null);
+  if (!name) return;
+  await db.update(schema.contacts).set({ name }).where(eq(schema.contacts.id, contactId));
+  await db.update(schema.contactIdentities).set({ displayName: p.username ? `@${p.username}` : name }).where(and(eq(schema.contactIdentities.contactId, contactId), eq(schema.contactIdentities.handle, handle)));
+}
+
+/** Blue ticks on WhatsApp for the customer's latest message, when a person opens the chat. */
+export async function markRead(conversationId: string, businessId: string) {
+  const [last] = await db
+    .select({ externalId: schema.messages.externalId, channelId: schema.messages.channelId })
+    .from(schema.messages)
+    .where(and(eq(schema.messages.conversationId, conversationId), eq(schema.messages.businessId, businessId), eq(schema.messages.direction, "in")))
+    .orderBy(desc(schema.messages.createdAt))
+    .limit(1);
+  if (!last?.externalId?.startsWith("wamid.")) return;
+  const [ch] = await db.select().from(schema.channels).where(eq(schema.channels.id, last.channelId));
+  if (ch?.kind === "whatsapp") {
+    const { markWhatsAppRead } = await import("@/lib/channels/meta");
+    await markWhatsAppRead(contextOf(ch), last.externalId).catch(() => {});
+  }
 }

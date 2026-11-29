@@ -74,3 +74,33 @@ export async function saveAsAnswer(form: FormData) {
   await db.insert(schema.knowledge).values({ businessId: ws.business.id, title: String(form.get("title") ?? "Answer from a chat").slice(0, 120) || "Answer from a chat", body: msg[0].body, origin: "learned", approved: false });
   revalidatePath("/app/agent");
 }
+
+/** Outside WhatsApp's 24-hour window only an approved template can open the conversation again. */
+export async function sendTemplate(_: FormState, form: FormData): Promise<FormState> {
+  const ws = await authorize("inbox.reply");
+  const conv = await ownConversation(ws.business.id, String(form.get("conversationId")));
+  const name = String(form.get("template") ?? "").trim();
+  if (!/^[a-z0-9_]{1,512}$/.test(name)) return { error: "Pick an approved template." };
+  const params = String(form.get("params") ?? "")
+    .split("\n")
+    .map((x) => x.trim())
+    .filter(Boolean)
+    .slice(0, 10);
+  const language = String(form.get("language") ?? "en").trim() || "en";
+  await setMode(conv.id, "human", ws.user.id);
+  await sendMessage(conv.id, { text: `[template ${name}] ${params.join(" · ")}`.trim(), template: { name, language, params } }, { author: "human", userId: ws.user.id });
+  revalidatePath(`/app/c/${conv.id}`);
+  return { ok: "Template sent" };
+}
+
+export async function assign(form: FormData) {
+  const ws = await authorize("inbox.assign");
+  const conv = await ownConversation(ws.business.id, String(form.get("conversationId")));
+  const userId = String(form.get("userId") ?? "");
+  const allowed = await db.select({ userId: schema.memberships.userId }).from(schema.memberships).where(eq(schema.memberships.accountId, ws.account.id));
+  if (userId && !allowed.some((a) => a.userId === userId)) return;
+  await db.update(schema.conversations).set({ assigneeId: userId || null }).where(eq(schema.conversations.id, conv.id));
+  await audit({ businessId: ws.business.id, actor: ws.user.id, action: "conversation.assign", target: conv.id, detail: { to: userId || null } });
+  revalidatePath(`/app/c/${conv.id}`);
+}
+

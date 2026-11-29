@@ -5,7 +5,8 @@ import { db, schema } from "@/db";
 import { AutoRefresh } from "@/components/AutoRefresh";
 import { ActionForm, Submit } from "@/components/forms";
 import { ChannelBadge, Money, Status, timeAgo } from "@/components/ui";
-import { addNote, closeConversation, handBack, reply, takeOver } from "@/lib/actions/inbox";
+import { addNote, assign, closeConversation, handBack, reply, sendTemplate, takeOver } from "@/lib/actions/inbox";
+import { markRead } from "@/lib/conversations";
 import { requireWorkspace } from "@/lib/auth";
 import { adapter, inWindow } from "@/lib/channels";
 import { formatLocal } from "@/lib/time";
@@ -28,7 +29,16 @@ export default async function ConversationPage({ params, searchParams }: { param
     db.select().from(schema.orders).where(eq(schema.orders.contactId, conv.contactId)).orderBy(desc(schema.orders.createdAt)).limit(5),
     db.select().from(schema.bookings).where(eq(schema.bookings.contactId, conv.contactId)).orderBy(desc(schema.bookings.startsAt)).limit(5),
   ]);
-  if (conv.unread) await db.update(schema.conversations).set({ unread: 0 }).where(eq(schema.conversations.id, id));
+  if (conv.unread) {
+    await db.update(schema.conversations).set({ unread: 0 }).where(eq(schema.conversations.id, id));
+    await markRead(id, ws.business.id);
+  }
+  const team = await db
+    .select({ id: schema.users.id, name: schema.users.name })
+    .from(schema.memberships)
+    .innerJoin(schema.users, eq(schema.users.id, schema.memberships.userId))
+    .where(eq(schema.memberships.accountId, ws.account.id));
+  const templates = Object.values(((channel.config as { templates?: Record<string, string> }).templates ?? {}) as Record<string, string>).filter(Boolean);
   const open = inWindow(channel.kind, conv.lastInboundAt);
   const a = adapter(channel.kind);
   const tz = ws.business.timezone;
@@ -38,7 +48,7 @@ export default async function ConversationPage({ params, searchParams }: { param
     <div className="grid h-[calc(100dvh-3rem)] gap-4 lg:grid-cols-[320px_1fr] 2xl:grid-cols-[340px_1fr_320px]">
       <AutoRefresh ms={3000} />
       <div className="hidden min-h-0 lg:block">
-        <InboxList businessId={ws.business.id} activeId={id} filter={sp.f ?? "all"} channel={sp.ch} q={sp.q} />
+        <InboxList businessId={ws.business.id} userId={ws.user.id} activeId={id} filter={sp.f ?? "all"} channel={sp.ch} q={sp.q} />
       </div>
 
       <section className="card flex min-h-0 flex-col overflow-hidden" aria-label="Conversation">
@@ -68,6 +78,15 @@ export default async function ConversationPage({ params, searchParams }: { param
                 <button className="btn-primary bg-ai hover:bg-ai" data-testid="hand-back">🤖 Hand back to agent</button>
               </form>
             )}
+            <form action={assign} className="flex gap-1">
+              <input type="hidden" name="conversationId" value={id} />
+              <label htmlFor="assignee" className="sr-only">Assign to</label>
+              <select id="assignee" name="userId" defaultValue={conv.assigneeId ?? ""} className="input w-auto py-1.5 text-xs">
+                <option value="">Unassigned</option>
+                {team.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
+              </select>
+              <button className="btn-ghost px-2 py-1.5 text-xs" data-testid="assign">Assign</button>
+            </form>
             <form action={closeConversation}>
               <input type="hidden" name="conversationId" value={id} />
               <button className="btn-ghost">Close</button>
@@ -104,7 +123,19 @@ export default async function ConversationPage({ params, searchParams }: { param
                     {mine ? ` · ${m.status}` : ""}
                     {meta.followUp ? ` · follow-up (${meta.followUp})` : ""}
                   </p>
-                  <p className="whitespace-pre-wrap break-words">{m.body || (m.attachments[0] ? `[${m.attachments[0].type}]` : "")}</p>
+                  {m.attachments.map((at, i) =>
+                    at.type === "image" || at.type === "sticker" ? (
+                      // eslint-disable-next-line @next/next/no-img-element -- private media served by our own route
+                      <img key={i} src={`/app/media/${m.id}?i=${i}`} alt={at.caption ?? "Picture from the customer"} className="mb-1 max-h-64 rounded-xl" loading="lazy" />
+                    ) : at.type === "audio" ? (
+                      <audio key={i} controls preload="none" src={`/app/media/${m.id}?i=${i}`} className="mb-1 w-64" />
+                    ) : at.type === "video" ? (
+                      <video key={i} controls preload="none" src={`/app/media/${m.id}?i=${i}`} className="mb-1 max-h-64 rounded-xl" />
+                    ) : at.type === "document" ? (
+                      <a key={i} href={`/app/media/${m.id}?i=${i}`} className="mb-1 block underline">📄 {at.name ?? "Document"}</a>
+                    ) : null,
+                  )}
+                  {m.body ? <p className="whitespace-pre-wrap break-words">{m.body}</p> : null}
                   {meta.buttons?.length ? (
                     <div className="mt-2 flex flex-wrap gap-1">
                       {meta.buttons.map((b, i) => (
@@ -122,6 +153,22 @@ export default async function ConversationPage({ params, searchParams }: { param
 
         <div className="border-t border-line p-3">
           {conv.mode === "ai" ? <p className="mb-2 text-xs text-ink-3">The agent is answering. Writing here takes the chat over.</p> : null}
+          {!open && channel.kind === "whatsapp" ? (
+            <ActionForm action={sendTemplate} className="mb-3 space-y-2 rounded-xl bg-warn-soft p-3" resetOnOk>
+              <input type="hidden" name="conversationId" value={id} />
+              <p className="text-xs text-warn">The 24-hour window is closed. WhatsApp only allows an approved template until the customer replies. Templates are charged by Meta.</p>
+              <div className="flex flex-wrap gap-2">
+                <label htmlFor="tpl" className="sr-only">Template</label>
+                <input id="tpl" name="template" list="tpl-list" className="input w-48" placeholder="template_name" data-testid="template-name" />
+                <datalist id="tpl-list">{templates.map((t) => <option key={t} value={t} />)}</datalist>
+                <label htmlFor="tpl-lang" className="sr-only">Language</label>
+                <input id="tpl-lang" name="language" defaultValue="en" className="input w-20" />
+                <label htmlFor="tpl-params" className="sr-only">Values, one per line</label>
+                <textarea id="tpl-params" name="params" rows={1} className="input min-w-[12rem] flex-1" placeholder="Values for {{1}}, {{2}}… one per line" />
+                <Submit className="btn-ghost">Send template</Submit>
+              </div>
+            </ActionForm>
+          ) : null}
           <ActionForm action={reply} className="flex items-end gap-2" resetOnOk>
             <input type="hidden" name="conversationId" value={id} />
             <label htmlFor="text" className="sr-only">Message</label>

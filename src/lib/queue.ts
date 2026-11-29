@@ -21,6 +21,7 @@ export type JobKind =
   | "webhook.deliver"
   | "ads.sync"
   | "conversion.send"
+  | "contact.enrich"
   | "sweep";
 
 export type EnqueueOpts = {

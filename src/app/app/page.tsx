@@ -11,7 +11,7 @@ export default async function Inbox({ searchParams }: { searchParams: Promise<{ 
   return (
     <div className="grid h-[calc(100dvh-3rem)] gap-4 lg:grid-cols-[380px_1fr]">
       <AutoRefresh />
-      <InboxList businessId={ws.business.id} filter={sp.f ?? "all"} channel={sp.ch} q={sp.q} />
+      <InboxList businessId={ws.business.id} userId={ws.user.id} filter={sp.f ?? "all"} channel={sp.ch} q={sp.q} />
       <section className="card hidden flex-col items-center justify-center p-10 text-center lg:flex">
         <Mascot size={120} className="seso-float" />
         <h1 className="mt-6 text-2xl font-extrabold">{sp.welcome ? `Welcome to Seseo, ${ws.user.name.split(" ")[0]}!` : "Every conversation, one inbox"}</h1>

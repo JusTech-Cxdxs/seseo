@@ -265,7 +265,7 @@ export const messages = pgTable(
     authorUserId: text("author_user_id"),
     body: text("body").notNull().default(""),
     /** image | audio | video | document | location | interactive... */
-    attachments: jsonb("attachments").$type<Array<{ type: string; url?: string; mime?: string; name?: string; mediaId?: string }>>().notNull().default([]),
+    attachments: jsonb("attachments").$type<Array<{ type: string; url?: string; mime?: string; name?: string; mediaId?: string; caption?: string }>>().notNull().default([]),
     /** Platform message id; unique per channel so a re-delivered webhook is stored once. */
     externalId: text("external_id"),
     channelId: text("channel_id").notNull(),
@@ -274,6 +274,8 @@ export const messages = pgTable(
     error: text("error"),
     /** For AI messages: which tools ran, model, latency, guardrail notes. */
     meta: jsonb("meta").notNull().default({}),
+    /** WhatsApp pricing for this message once Meta reports it: category and what it cost (see lib/whatsapp-costs.ts). */
+    pricing: jsonb("pricing").$type<{ billable: boolean; category: string; model?: string; costMicros: number; currency: string }>(),
     createdAt: created(),
   },
   (t) => [
@@ -697,6 +699,25 @@ export const rateLimits = pgTable("rate_limits", {
   count: integer("count").notNull().default(0),
   windowStart: timestamp("window_start", { withTimezone: true }).notNull().defaultNow(),
 });
+
+/**
+ * WhatsApp spend per business per month and category, so each client can be billed (or shown) exactly
+ * what Meta charges for their messages. Amounts in micro-units of the rate currency (USD by default).
+ */
+export const messagingCosts = pgTable(
+  "messaging_costs",
+  {
+    businessId: biz(),
+    month: text("month").notNull(), // 2026-11
+    channelKind: text("channel_kind").notNull().default("whatsapp"),
+    category: text("category").notNull(), // marketing | utility | authentication | service | ...
+    messages: integer("messages").notNull().default(0),
+    billable: integer("billable").notNull().default(0),
+    costMicros: bigint("cost_micros", { mode: "number" }).notNull().default(0),
+    currency: text("currency").notNull().default("USD"),
+  },
+  (t) => [primaryKey({ columns: [t.businessId, t.month, t.channelKind, t.category] })],
+);
 
 export const usage = pgTable(
   "usage",

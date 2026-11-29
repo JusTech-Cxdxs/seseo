@@ -6,16 +6,18 @@ import { ChannelBadge, timeAgo } from "@/components/ui";
 const FILTERS = [
   { key: "all", label: "All" },
   { key: "needs_human", label: "Needs you" },
+  { key: "mine", label: "Mine" },
   { key: "ai", label: "Agent handling" },
   { key: "human", label: "With a person" },
   { key: "comments", label: "Comments" },
   { key: "closed", label: "Closed" },
 ];
 
-export async function InboxList({ businessId, activeId, filter = "all", channel, q }: { businessId: string; activeId?: string; filter?: string; channel?: string; q?: string }) {
+export async function InboxList({ businessId, userId, activeId, filter = "all", channel, q }: { businessId: string; userId?: string; activeId?: string; filter?: string; channel?: string; q?: string }) {
   const c = schema.conversations;
   const where: SQL[] = [eq(c.businessId, businessId)];
   if (filter === "needs_human") where.push(eq(c.status, "needs_human"));
+  else if (filter === "mine" && userId) where.push(and(eq(c.assigneeId, userId), sql`${c.status} <> 'closed'`)!);
   else if (filter === "ai") where.push(and(eq(c.mode, "ai"), sql`${c.status} <> 'closed'`)!);
   else if (filter === "human") where.push(and(eq(c.mode, "human"), sql`${c.status} <> 'closed'`)!);
   else if (filter === "comments") where.push(eq(c.kind, "comment"));

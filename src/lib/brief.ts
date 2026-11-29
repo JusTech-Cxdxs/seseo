@@ -2,6 +2,7 @@ import { and, eq, sql } from "drizzle-orm";
 import { db, schema } from "@/db";
 import { chat, llmAvailable, textOf } from "@/lib/ai/llm";
 import { formatMoney } from "@/lib/money";
+import { toNaira, usd } from "@/lib/whatsapp-costs";
 import { addDays, localDay, zonedToUtc } from "@/lib/time";
 
 /**
@@ -35,6 +36,8 @@ export type BriefFigures = {
   adSpend: number;
   adRevenue: number;
   slowestReplyMin: number | null;
+  /** WhatsApp charges so far this month, in USD micro-units (lib/whatsapp-costs.ts). */
+  whatsappCostMicros: number;
 };
 
 export async function briefFigures(businessId: string, now = new Date()): Promise<BriefFigures> {
@@ -96,6 +99,7 @@ export async function briefFigures(businessId: string, now = new Date()): Promis
     from messages i join lateral (select created_at from messages o where o.conversation_id = i.conversation_id and o.direction = 'out' and o.created_at > i.created_at order by created_at limit 1) r on true
     where i.business_id = ${businessId} and i.direction = 'in' and i.created_at >= ${from} and i.created_at < ${to}`);
 
+  const [wa] = await q<{ c: number }>(sql`select coalesce(sum(cost_micros),0)::bigint as c from messaging_costs where business_id = ${businessId} and month = ${day.slice(0, 7)}`);
   const ai = n(authors?.ai);
   const human = n(authors?.human);
   return {
@@ -124,6 +128,7 @@ export async function briefFigures(businessId: string, now = new Date()): Promis
     adSpend: n(ads?.spend),
     adRevenue: n(ads?.revenue),
     slowestReplyMin: slow?.m === null || slow?.m === undefined ? null : n(slow.m),
+    whatsappCostMicros: n(wa?.c),
   };
 }
 
@@ -149,6 +154,7 @@ export function briefText(f: BriefFigures, businessName: string) {
   if (f.birthdaysToday.length) lines.push(`🎂 Birthdays today: ${f.birthdaysToday.slice(0, 5).join(", ")}${f.birthdaysToday.length > 5 ? ` and ${f.birthdaysToday.length - 5} more` : ""}.`);
   if (f.postsToday) lines.push(`📲 ${f.postsToday} post${f.postsToday === 1 ? "" : "s"} scheduled today.`);
   if (f.adSpend) lines.push(`📈 Ads: ${m(f.adSpend)} spent, ${m(f.adRevenue)} in sales traced to them.`);
+  if (f.whatsappCostMicros > 0) lines.push(`🧾 WhatsApp charges this month so far: about ${m(toNaira(f.whatsappCostMicros / 1_000_000))} (${usd(f.whatsappCostMicros)}).`);
   if (f.slowestReplyMin !== null && f.slowestReplyMin > 30) lines.push(`🐢 Slowest reply yesterday took ${f.slowestReplyMin} minutes.`);
   return lines.join("\n");
 }

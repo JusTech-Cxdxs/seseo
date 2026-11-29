@@ -52,6 +52,10 @@ export type StatusUpdate = {
   externalId: string;
   status: "sent" | "delivered" | "read" | "failed";
   error?: string;
+  /** WhatsApp per-message pricing, as Meta reports it on status updates. */
+  pricing?: { billable: boolean; category: string; model?: string };
+  /** The customer's number, for conversation-level cost reports. */
+  recipient?: string;
 };
 
 export type InboundEvent = InboundMessage | InboundComment | StatusUpdate;

@@ -97,6 +97,10 @@ export function parseWhatsApp(body: unknown): InboundEvent[] {
           externalId: s(st.id),
           status,
           error: a(st.errors).map((e) => s(o(e).title) || s(o(e).message)).join("; ") || undefined,
+          pricing: Object.keys(o(st.pricing)).length
+            ? { billable: o(st.pricing).billable !== false, category: s(o(st.pricing).category) || "service", model: s(o(st.pricing).pricing_model) || undefined }
+            : undefined,
+          recipient: s(st.recipient_id) || undefined,
         });
       }
     }
@@ -272,4 +276,30 @@ export const messenger = messagingAdapter("messenger");
 export async function whatsappMediaUrl(ctx: ChannelContext, mediaId: string) {
   const r = await platformFetch<{ url?: string }>(graph(mediaId), { method: "GET", headers: auth(ctx) });
   return r.url ?? null;
+}
+
+/**
+ * Name and username of an Instagram or Messenger sender: their webhooks carry only an id, so without this
+ * every Instagram customer would show as "Visitor". Needs the user to have messaged the account.
+ */
+export async function fetchProfile(ctx: ChannelContext, userId: string): Promise<{ name?: string; username?: string }> {
+  const fields = ctx.kind === "instagram" ? "name,username" : "first_name,last_name,name";
+  const base = ctx.kind === "instagram" && ctx.config.login !== "facebook" ? igGraph(userId) : graph(userId);
+  const r = await platformFetch<{ name?: string; username?: string; first_name?: string; last_name?: string }>(`${base}?fields=${fields}`, { method: "GET", headers: auth(ctx) });
+  const name = r.name || [r.first_name, r.last_name].filter(Boolean).join(" ") || undefined;
+  return { name, username: r.username };
+}
+
+/** Tells WhatsApp the customer's message was read (blue ticks) when a person opens the chat. */
+export async function markWhatsAppRead(ctx: ChannelContext, messageId: string) {
+  await platformFetch(graph(`${ctx.externalId}/messages`), { body: { messaging_product: "whatsapp", status: "read", message_id: messageId }, headers: auth(ctx) });
+}
+
+/** Downloads media by its WhatsApp id: the lookup returns a short-lived URL that also needs the token. */
+export async function downloadWhatsAppMedia(ctx: ChannelContext, mediaId: string): Promise<{ body: ArrayBuffer; type: string } | null> {
+  const r = await platformFetch<{ url?: string; mime_type?: string }>(graph(mediaId), { method: "GET", headers: auth(ctx) });
+  if (!r.url || r.url.startsWith("dry_")) return null;
+  const res = await fetch(r.url, { headers: auth(ctx) });
+  if (!res.ok) return null;
+  return { body: await res.arrayBuffer(), type: r.mime_type ?? res.headers.get("content-type") ?? "application/octet-stream" };
 }

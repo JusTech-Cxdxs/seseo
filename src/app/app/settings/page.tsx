@@ -1,5 +1,7 @@
 import { and, eq } from "drizzle-orm";
 import { db, schema } from "@/db";
+import { formatMoney } from "@/lib/money";
+import { monthlyCosts, toNaira, usd } from "@/lib/whatsapp-costs";
 import { ActionForm, Submit } from "@/components/forms";
 import { PageHeader } from "@/components/ui";
 import { addBusiness, logoutEverywhere } from "@/lib/actions/auth";
@@ -30,6 +32,7 @@ export default async function SettingsPage() {
   const biz = ws.business;
   const month = new Date().toISOString().slice(0, 7);
   const [usage] = await db.select().from(schema.usage).where(and(eq(schema.usage.businessId, biz.id), eq(schema.usage.month, month)));
+  const waCosts = await monthlyCosts(biz.id, month);
   const keys = businessKeys(biz);
   const brief = biz.briefTo as { whatsapp?: string; email?: string; template?: string };
   const canAddBusiness = ["owner", "admin"].includes(ws.role);
@@ -159,6 +162,23 @@ export default async function SettingsPage() {
           <div><dt className="text-xs text-ink-3 uppercase">Messages out</dt><dd className="font-display text-2xl font-extrabold">{(usage?.outbound ?? 0).toLocaleString("en-NG")}</dd></div>
           <div><dt className="text-xs text-ink-3 uppercase">AI tokens</dt><dd className="font-display text-2xl font-extrabold">{((usage?.tokensIn ?? 0) + (usage?.tokensOut ?? 0)).toLocaleString("en-NG")}</dd></div>
         </dl>
+        <div className="mt-6" data-testid="whatsapp-costs">
+          <h3 className="font-bold">WhatsApp charges this month</h3>
+          <p className="mt-1 text-sm text-ink-2">
+            What Meta charges for this business&apos;s WhatsApp messages, from the pricing Meta reports on each delivered message.
+            Replies inside the 24-hour window are usually free; templates are charged by category.
+          </p>
+          <table className="table mt-3">
+            <thead><tr><th>Category</th><th>Messages</th><th>Charged</th><th>Cost (USD)</th><th>About (NGN)</th></tr></thead>
+            <tbody>
+              {waCosts.rows.map((r) => (
+                <tr key={r.category}><td>{r.category}</td><td>{r.messages}</td><td>{r.billable}</td><td>{usd(r.costMicros)}</td><td>{formatMoney(toNaira(r.costMicros / 1_000_000))}</td></tr>
+              ))}
+              {!waCosts.rows.length ? <tr><td colSpan={5} className="text-ink-3">No WhatsApp charges yet this month.</td></tr> : null}
+            </tbody>
+            {waCosts.rows.length ? <tfoot><tr><td className="font-semibold">Total</td><td>{waCosts.messages}</td><td /><td className="font-semibold">{usd(waCosts.totalMicros)}</td><td className="font-semibold">{formatMoney(toNaira(waCosts.totalUsd))}</td></tr></tfoot> : null}
+          </table>
+        </div>
       </section>
 
       <div className="grid gap-6 md:grid-cols-2">
