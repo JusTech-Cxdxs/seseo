@@ -54,6 +54,6 @@ jobs:
       - name: Logs
         if: always()
         run: tail -n 150 server.log worker.log || true
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: failure()
         with: { name: playwright-report, path: playwright-report, retention-days: 7 }
