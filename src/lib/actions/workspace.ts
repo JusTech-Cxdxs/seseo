@@ -978,3 +978,17 @@ export async function markPostedAction(form: FormData) {
   await markPosted(ws.business.id, str(form, "id", 60), str(form, "channelId", 60), str(form, "url", 500) || undefined);
   revalidatePath("/app/content");
 }
+
+/** Monthly WhatsApp budget in US dollars (empty = no limit). */
+export async function saveWhatsAppBudget(_: FormState, form: FormData): Promise<FormState> {
+  return guard(async () => {
+    const ws = await authorize("business.manage");
+    const raw = str(form, "budget", 20).replace(/[$,\s]/g, "");
+    if (raw && !/^\d+(\.\d{1,2})?$/.test(raw)) return { error: "Enter the budget in US dollars, e.g. 50." };
+    const micros = raw ? Math.round(Number(raw) * 1_000_000) : null;
+    await db.update(schema.businesses).set({ waBudgetMicros: micros, waBudgetAlerted: null }).where(eq(schema.businesses.id, ws.business.id));
+    await audit({ businessId: ws.business.id, actor: ws.user.id, action: "whatsapp.budget", detail: { usd: raw || null } });
+    revalidatePath("/app/settings");
+    return { ok: raw ? `Budget set to US$${raw} a month.` : "No WhatsApp budget limit." };
+  });
+}

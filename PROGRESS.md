@@ -91,3 +91,7 @@ Later: ads, LinkedIn.
 - Channels page now opens with one-click buttons for Facebook/Instagram and TikTok.
 - WhatsApp one-click (Embedded Signup) needs Meta Tech Provider status (DECISIONS.md #14).
 - Tests: `tests/integration/meta-connect.test.ts`.
+
+### Extra: WhatsApp budget per client
+- Monthly budget (US$) per business in Settings, with a progress bar. At **80%** the owner is alerted once a month (WhatsApp + email). At 100% **paid templates pause** (the message is marked failed with the reason, the chat flagged for a person); **replies inside the 24-hour window are never blocked**.
+- Test in `tests/integration/inbox.test.ts`.

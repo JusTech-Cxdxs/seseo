@@ -312,6 +312,13 @@ export async function deliver(messageId: string) {
       if (!fn) throw new ChannelError(`${a.label} comment replies are not supported`, false);
       externalId = (await fn(ctx, String(meta.commentId), m.body)).externalId;
     } else {
+      if (template && channel.kind === "whatsapp") {
+        const category = ((channel.config as { templateCategories?: Record<string, string> }).templateCategories ?? {})[template.name] ?? "utility";
+        const [who] = await db.select({ phone: schema.contacts.phone }).from(schema.contacts).where(eq(schema.contacts.id, conv.contactId));
+        const { templateAllowed } = await import("@/lib/whatsapp-costs");
+        const allowed = await templateAllowed(conv.businessId, category, who?.phone);
+        if (!allowed.ok) throw new ChannelError("This month's WhatsApp budget is used up, so paid templates are paused. Raise the budget in Settings, or wait for the customer to write.", false, "budget");
+      }
       if (!template && !inWindow(channel.kind, conv.lastInboundAt)) {
         throw new ChannelError(`${a.label} only allows replies within ${a.windowHours} hours of the customer's last message. Use an approved template.`, false, "outside_window");
       }

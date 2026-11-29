@@ -69,6 +69,7 @@ export async function recordPricing(channelId: string, externalId: string, prici
       messages = messaging_costs.messages + 1,
       billable = messaging_costs.billable + excluded.billable,
       cost_micros = messaging_costs.cost_micros + excluded.cost_micros`);
+  await maybeAlertBudget(row.businessId).catch((e) => console.error("[whatsapp-costs] alert", e));
   return cost;
 }
 
@@ -86,3 +87,39 @@ export function toNaira(usd: number, env: Record<string, string | undefined> = p
 }
 
 export const usd = (micros: number) => `US$${(micros / 1_000_000).toFixed(2)}`;
+
+/** Spent so far this month, the budget, and what a paid template would cost (estimated by category). */
+export async function budgetState(businessId: string, month = new Date().toISOString().slice(0, 7)) {
+  const [b] = await db.select({ budget: schema.businesses.waBudgetMicros, alerted: schema.businesses.waBudgetAlerted }).from(schema.businesses).where(eq(schema.businesses.id, businessId));
+  const r = await db.execute<{ c: number }>(sql`select coalesce(sum(cost_micros),0)::bigint as c from messaging_costs where business_id = ${businessId} and month = ${month}`);
+  const spent = Number(r.rows[0]?.c ?? 0);
+  return { spent, budget: b?.budget ?? null, alerted: b?.alerted ?? null, month };
+}
+
+/**
+ * May this paid template go out? Templates are estimated at their category's rate (utility unless the
+ * channel says otherwise). Free-form replies inside the window are never checked: customer service
+ * must not stop because of a budget.
+ */
+export async function templateAllowed(businessId: string, category: string, recipient: string | null | undefined) {
+  const st = await budgetState(businessId);
+  if (st.budget === null) return { ok: true as const, ...st };
+  const estimate = costMicros({ billable: true, category }, recipient);
+  if (st.spent + estimate > st.budget) return { ok: false as const, ...st, estimate };
+  return { ok: true as const, ...st, estimate };
+}
+
+/** Once a month, tell the owner when 80% of the WhatsApp budget is used. */
+export async function maybeAlertBudget(businessId: string) {
+  const st = await budgetState(businessId);
+  if (st.budget === null || st.budget <= 0 || st.alerted === st.month || st.spent < st.budget * 0.8) return false;
+  const claimed = await db
+    .update(schema.businesses)
+    .set({ waBudgetAlerted: st.month })
+    .where(and(eq(schema.businesses.id, businessId), sql`${schema.businesses.waBudgetAlerted} is distinct from ${st.month}`))
+    .returning({ id: schema.businesses.id });
+  if (!claimed.length) return false;
+  const { notifyOwner } = await import("@/lib/notify");
+  await notifyOwner(businessId, "WhatsApp budget 80% used", `🧾 WhatsApp charges this month: ${usd(st.spent)} of your ${usd(st.budget)} budget (${Math.round((st.spent / st.budget) * 100)}%). When it is reached, paid templates (follow-ups, reminders outside the 24-hour window) pause; replies to customers carry on. Change the budget in Settings.`);
+  return true;
+}

@@ -81,6 +81,13 @@ export const businesses = pgTable(
     brandColor: text("brand_color").default("#1D4ED8"),
     /** Agent master switch: when false every message waits for a person. */
     agentEnabled: boolean("agent_enabled").notNull().default(true),
+    /**
+     * Monthly WhatsApp budget in USD micro-units (null = no limit). Paid templates stop when it is reached;
+     * replies to customers inside the 24-hour window are never blocked. See lib/whatsapp-costs.ts.
+     */
+    waBudgetMicros: bigint("wa_budget_micros", { mode: "number" }),
+    /** The month ("2026-11") the 80% budget alert was last sent, so it goes once. */
+    waBudgetAlerted: text("wa_budget_alerted"),
     /** The business's own payment keys (Paystack/Flutterwave secret keys), sealed. Money goes straight to the business. */
     secrets: text("secrets").notNull().default(""),
     createdAt: created(),

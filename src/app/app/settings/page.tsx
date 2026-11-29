@@ -5,7 +5,7 @@ import { monthlyCosts, toNaira, usd } from "@/lib/whatsapp-costs";
 import { ActionForm, Submit } from "@/components/forms";
 import { PageHeader } from "@/components/ui";
 import { addBusiness, logoutEverywhere } from "@/lib/actions/auth";
-import { saveBrief, saveBusiness, saveKeys } from "@/lib/actions/workspace";
+import { saveBrief, saveBusiness, saveKeys, saveWhatsAppBudget } from "@/lib/actions/workspace";
 import { INDUSTRY_PACKS } from "@/lib/agent/playbook";
 import { requireWorkspace } from "@/lib/auth";
 import { env } from "@/lib/env";
@@ -164,6 +164,22 @@ export default async function SettingsPage() {
         </dl>
         <div className="mt-6" data-testid="whatsapp-costs">
           <h3 className="font-bold">WhatsApp charges this month</h3>
+          {biz.waBudgetMicros ? (
+            <div className="mt-2" data-testid="wa-budget-bar">
+              <div className="h-2 overflow-hidden rounded-full bg-panel-2">
+                <div className={`h-full ${waCosts.totalMicros >= biz.waBudgetMicros ? "bg-bad" : waCosts.totalMicros >= biz.waBudgetMicros * 0.8 ? "bg-warn" : "bg-ok"}`} style={{ width: `${Math.min(100, Math.round((waCosts.totalMicros / biz.waBudgetMicros) * 100))}%` }} />
+              </div>
+              <p className="mt-1 text-xs text-ink-3">{usd(waCosts.totalMicros)} of {usd(biz.waBudgetMicros)} budget</p>
+            </div>
+          ) : null}
+          <ActionForm action={saveWhatsAppBudget} className="mt-3 flex flex-wrap items-end gap-2">
+            <div>
+              <label className="label" htmlFor="wa-budget">Monthly budget (US$)</label>
+              <input id="wa-budget" name="budget" inputMode="decimal" className="input w-32" defaultValue={biz.waBudgetMicros ? String(biz.waBudgetMicros / 1_000_000) : ""} placeholder="No limit" />
+            </div>
+            <Submit className="btn-ghost">Save budget</Submit>
+          </ActionForm>
+          <p className="mt-1 text-xs text-ink-3">At 80% you get an alert. When it&apos;s reached, paid templates pause; replies to customers who wrote in the last 24 hours always go out.</p>
           <p className="mt-1 text-sm text-ink-2">
             What Meta charges for this business&apos;s WhatsApp messages, from the pricing Meta reports on each delivered message.
             Replies inside the 24-hour window are usually free; templates are charged by category.

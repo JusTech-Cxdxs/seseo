@@ -65,3 +65,31 @@ describe("Instagram senders", () => {
     expect(c.name).toBeNull();
   });
 });
+
+describe("WhatsApp budget per client", () => {
+  it("pauses paid templates at the budget but never blocks replies inside the window, and alerts at 80% once", async () => {
+    const { deliver, sendMessage } = await import("@/lib/conversations");
+    const { maybeAlertBudget } = await import("@/lib/whatsapp-costs");
+    const { dryRunLog } = await import("@/lib/channels/http");
+    // Budget US$0.055; one marketing message (US$0.0516) already counted this month = 94%.
+    await db.update(schema.businesses).set({ waBudgetMicros: 55_000, waBudgetAlerted: null, briefTo: { email: "owner@example.com" } }).where(eq(schema.businesses.id, biz));
+    dryRunLog.length = 0;
+    expect(await maybeAlertBudget(biz)).toBe(true);
+    expect(await maybeAlertBudget(biz)).toBe(false);
+    expect(dryRunLog.filter((c) => (c.body as { subject?: string }).subject === "WhatsApp budget 80% used")).toHaveLength(1);
+
+    const r = await handleInbound({ type: "message", channelKind: "whatsapp", channelExternalId: waId, from: { handle: "2348030002222", phone: "+2348030002222" }, externalId: randomUUID(), text: "hello", attachments: [], at: new Date() });
+    // A template (utility, ~US$0.0067) would pass the budget: 51,600 + 6,700 > 55,000.
+    const t = await sendMessage(r.conversationId!, { text: "reminder", template: { name: "follow_up", language: "en", params: [] } }, { author: "system" });
+    await deliver(t.id);
+    const [blocked] = await db.select().from(schema.messages).where(eq(schema.messages.id, t.id));
+    expect(blocked.status).toBe("failed");
+    expect(blocked.error).toMatch(/budget/);
+    // A normal reply inside the 24-hour window still goes out.
+    const m = await sendMessage(r.conversationId!, { text: "Hi! How can we help?" }, { author: "ai" });
+    await deliver(m.id);
+    const [sent] = await db.select().from(schema.messages).where(eq(schema.messages.id, m.id));
+    expect(sent.status).toBe("sent");
+    await db.update(schema.businesses).set({ waBudgetMicros: null }).where(eq(schema.businesses.id, biz));
+  });
+});
