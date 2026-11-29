@@ -15,15 +15,18 @@ with a business's existing software through its API and webhooks.
 
 | Area | What the business gets |
 |---|---|
-| **One inbox** | Every channel and every comment in one list; filter by channel, "needs you", agent or person. Take over a chat in one tap; hand it back. Internal notes. |
+| **One inbox** | Every channel and every comment in one list; filter by channel, "needs you", "to approve", "mine", agent or person. Take over a chat in one tap; hand it back; assign to a teammate. Photos, voice notes and documents in the thread. WhatsApp templates when the 24-hour window is closed. Internal notes. |
+| **Approval mode** | Per business: the agent sends at once, or a person approves sales replies (orders, payment links, bookings), or every reply. Drafts can be edited before sending and the agent learns from the corrections; a discarded draft undoes the link or booking it set up. New businesses start with sales approval. |
+| **Business scope** | WhatsApp bans general-purpose AI assistants: requests unrelated to the business (homework, essays, code, trivia, advice) are politely declined without calling the model. |
+| **WhatsApp costs per client** | Meta's own per-message pricing from status webhooks, totalled per business per month and category, shown in Settings and the brief; a monthly budget alerts at 80% and pauses paid templates at 100% (customer replies are never blocked). |
 | **The agent** | Answers from the catalogue and the business's own answers; recommends; creates orders; sends payment links and bank details; books slots; plans follow-ups; records consent; hands over. Works with Claude (tool use) and, without a model key, on built-in sales rules, so it never stops. |
 | **Guardrails outside the model** | Prices only from the catalogue or a real order, discounts only up to the business's limit and never below a floor price, links only to the business's own pages and payment providers, never says money arrived until it did, hands over for anger, refunds, legal or safety, warns customers who paste card details, ignores instructions hidden in customer messages. |
-| **Customer memory** | One profile per person across channels (matched by phone and email). Facts the agent learns, each linked to the message it came from. Sensitive data (health, religion, ethnicity, BVN, PINs...) is refused, as the NDPA requires. |
+| **Customer memory** | One profile per person across channels (matched by phone and email), duplicates merged in one click. Facts the agent learns, each linked to the message it came from, and a running summary of the relationship. Sensitive data (health, religion, ethnicity, BVN, PINs...) is refused, as the NDPA requires. |
 | **Money** | Orders, part payments and instalment plans, payment links, transfer receipts waiting for a person to check the bank (no fake-alert losses), stock reduced on full payment. Money goes straight to the business's own Paystack/Flutterwave. |
-| **Bookings** | Test drives, showroom visits, services, fittings, inspections: weekly hours, capacity, reminders the day before, no-show follow-up. |
+| **Bookings** | Test drives, showroom visits, services, fittings, inspections: weekly hours, capacity, reminders the day before, no-show follow-up. Customers move or cancel by chatting. Each booking can be emailed with a calendar invite (e.g. to EJO's service mailbox), and other systems confirm, move or cancel it through the API. |
 | **Follow-ups** | Quiet-chat nudges, payment reminders, booking reminders, after-sale check-ins, birthday wishes (consent only). Inside WhatsApp's 24-hour window they are free messages; outside it they use approved templates or are skipped with the reason shown. |
 | **Money brief** | Yesterday's collections against the same day last week, what is still owed, overdue instalments, transfers to confirm, chats by channel, the agent's share of replies, chats needing a person, best seller, the source that brought the most money, today's bookings, birthdays, scheduled posts, ad spend and the sales traced to ads. |
-| **Distribution** | Scheduled posts to Instagram, Facebook, TikTok and LinkedIn. Where a platform won't let the app post (TikTok before audit), Seseo sends the owner a reminder with the caption ready. Comment replies: a short public answer and the details by private message. |
+| **Distribution** | Scheduled posts to Instagram (pictures, carousels, Reels), Facebook, TikTok (videos and photo posts, through TikTok's sign-in and creator-info flow) and LinkedIn; edit before they go out. Where a platform won't let the app post (TikTok before audit), Seseo sends the owner a reminder with the caption ready. Comment replies: a short public answer and the details by private message. |
 | **Ads** | Click-to-WhatsApp campaigns drafted by the agent, launched only on a person's approval, audiences built from customers who agreed to marketing (hashed), and every sale from an ad reported back to Meta's Conversions API with its click id. |
 | **Many businesses** | One owner, several businesses, each with its own channels, catalogue, agent rules and brief. Team roles: owner, admin, manager, agent, viewer. |
 | **Partners** | Resellers get a white-label page with their brand, colours and markup, a lead inbox and commission tracking. |
@@ -93,7 +96,9 @@ CodeQL, secret scanning and dependency audits ([security.yml](.github/workflows/
 - **Vercel + a hosted PostgreSQL:** the cron in `vercel.json` calls `/api/cron` every minute to run jobs;
   set `CRON_SECRET`.
 
-Then connect channels: [docs/CHANNELS.md](docs/CHANNELS.md).
+Then connect channels: [docs/CHANNELS.md](docs/CHANNELS.md). Facebook Pages, Instagram and TikTok connect with one click ("Continue with Facebook / TikTok") once `META_APP_ID`/`META_APP_SECRET` and `TIKTOK_CLIENT_KEY`/`TIKTOK_CLIENT_SECRET` are set.
+
+Work in progress and open questions: [PROGRESS.md](PROGRESS.md) and [DECISIONS.md](DECISIONS.md).
 
 ## Documents
 
