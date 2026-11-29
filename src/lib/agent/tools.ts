@@ -1,10 +1,11 @@
-import { and, eq } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import { db, schema } from "@/db";
 import type { ToolDef } from "@/lib/ai/llm";
-import { availability, book, BookingError } from "@/lib/bookings";
+import { availability, book, BookingError, cancelBooking, reschedule } from "@/lib/bookings";
 import { handoff } from "@/lib/conversations";
 import { formatMoney } from "@/lib/money";
 import { normalizePhone } from "@/lib/phone";
+import { formatLocal } from "@/lib/time";
 import { createOrder, paymentLink, SaleError } from "@/lib/sales";
 import { allowedFact } from "./memory";
 import { searchKnowledge, searchProducts, type AgentContext } from "./context";
@@ -60,6 +61,21 @@ export const TOOL_DEFS: ToolDef[] = [
       properties: { booking_type: { type: "string" }, starts_at: { type: "string", description: "ISO time exactly as returned" }, product_id: { type: "string" }, notes: { type: "string" } },
       required: ["booking_type", "starts_at"],
     },
+  },
+  {
+    name: "my_bookings",
+    description: "The customer's upcoming bookings with their references. Use before moving or cancelling one.",
+    input_schema: { type: "object", properties: {} },
+  },
+  {
+    name: "reschedule_booking",
+    description: "Move the customer's booking to a new free time from check_availability, after they chose it.",
+    input_schema: { type: "object", properties: { reference: { type: "string" }, starts_at: { type: "string", description: "ISO time exactly as returned" } }, required: ["reference", "starts_at"] },
+  },
+  {
+    name: "cancel_booking",
+    description: "Cancel the customer's booking when they clearly ask to. Offer a new time first.",
+    input_schema: { type: "object", properties: { reference: { type: "string" }, reason: { type: "string" } }, required: ["reference"] },
   },
   {
     name: "create_order",
@@ -185,8 +201,27 @@ export async function runTool(name: string, input: Record<string, unknown>, ctx:
           conversationId: ctx.conv.id,
           notes: str(input.notes) || undefined,
           createdBy: "ai",
+          // In approval mode the slot is held but only confirmed when a person approves the reply.
+          status: ctx.playbook.replyMode === "auto" ? "confirmed" : "requested",
         });
         return { ok: true, data: { reference: r.booking.reference, type: r.type.name, requirements: r.type.requirements, location: r.type.location ?? ctx.playbook.address } };
+      }
+      case "my_bookings": {
+        const rows = await db
+          .select({ b: schema.bookings, type: schema.bookingTypes.name, key: schema.bookingTypes.key })
+          .from(schema.bookings)
+          .innerJoin(schema.bookingTypes, eq(schema.bookingTypes.id, schema.bookings.typeId))
+          .where(and(eq(schema.bookings.contactId, ctx.contact.id), inArray(schema.bookings.status, ["requested", "confirmed"])));
+        const upcoming = rows.filter((r) => r.b.startsAt.getTime() > Date.now());
+        return { ok: true, data: upcoming.length ? upcoming.map((r) => ({ reference: r.b.reference, type: r.type, typeKey: r.key, when: formatLocal(r.b.startsAt, b.timezone), status: r.b.status })) : "No upcoming bookings." };
+      }
+      case "reschedule_booking": {
+        const r = await reschedule({ businessId: b.id, reference: str(input.reference), startsAt: new Date(str(input.starts_at)), contactId: ctx.contact.id, by: "the customer (via the agent)" });
+        return { ok: true, data: { reference: r.booking.reference, type: r.type.name, when: formatLocal(r.booking.startsAt, b.timezone) } };
+      }
+      case "cancel_booking": {
+        const c = await cancelBooking({ businessId: b.id, reference: str(input.reference), reason: str(input.reason) || undefined, contactId: ctx.contact.id, by: "the customer (via the agent)" });
+        return { ok: true, data: { reference: c.reference, status: c.status } };
       }
       case "create_order": {
         const items = (Array.isArray(input.items) ? input.items : []).map((i) => ({ productId: str((i as Record<string, unknown>).product_id), qty: Number((i as Record<string, unknown>).qty) || 1 }));

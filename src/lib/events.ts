@@ -16,6 +16,7 @@ export const EVENT_TYPES = [
   "payment.pending_review",
   "booking.created",
   "booking.cancelled",
+  "booking.updated",
   "post.published",
 ] as const;
 export type EventType = (typeof EVENT_TYPES)[number];

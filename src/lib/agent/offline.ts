@@ -64,6 +64,34 @@ export async function offlineReply(ctx: Ctx, text: string, lang: Lang, buttonId?
   }
   if (btn.startsWith("book:")) return offerSlots(btn.slice(5), ctx.products.find((p) => p.bookingKind === btn.slice(5))?.id);
 
+  // Moving or cancelling an existing booking.
+  if (btn.startsWith("move:")) {
+    const [ref, iso] = btn.slice(5).split("@");
+    const r = await call("reschedule_booking", { reference: ref, starts_at: iso });
+    if (!r.ok) return done(String(r.data));
+    const d = r.data as { reference: string; type: string; when: string };
+    return done(`Done! Your ${d.type.toLowerCase()} (${d.reference}) is now ${d.when}. I'll remind you before the time.`);
+  }
+  if (btn.startsWith("cancelbk:")) {
+    const r = await call("cancel_booking", { reference: btn.slice(9), reason: "customer asked" });
+    return done(r.ok ? `Your booking ${btn.slice(9)} is cancelled. Whenever you're ready, just tell me and I'll book a new time.` : String(r.data));
+  }
+  if (btn.startsWith("resched:") || has(t, /\b(reschedule|re-schedule|move|change|shift|postpone|cancel)\b.{0,30}\b(booking|appointment|test ?drive|visit|service|inspection|fitting|reservation)\b|\b(i (can'?t|cannot|no fit) (come|make it))\b/)) {
+    const mine = await call("my_bookings", {});
+    const list = Array.isArray(mine.data) ? (mine.data as Array<{ reference: string; type: string; typeKey: string; when: string }>) : [];
+    if (!list.length) return done("I can't find an upcoming booking for you. Would you like to book one?");
+    const bk = list[0];
+    if (has(t, /\bcancel\b/) && !has(t, /\b(reschedule|move|change|shift|postpone)\b/)) {
+      return done(`Your ${bk.type.toLowerCase()} is ${bk.when} (${bk.reference}). Would you rather move it to another time, or cancel it?`, {
+        buttons: [{ id: `cancelbk:${bk.reference}`, title: "Cancel it" }, { id: `resched:${bk.reference}`, title: "Pick a new time" }],
+      });
+    }
+    const r = await call("check_availability", { booking_type: bk.typeKey });
+    const slots = r.ok ? (r.data as { days: Array<{ slots: Array<{ startsAt: string; label: string }> }> }).days.flatMap((x) => x.slots).slice(0, 3) : [];
+    if (!slots.length) return done("There are no free times in the next few days. A colleague will contact you to arrange one.");
+    return done(`Your ${bk.type.toLowerCase()} is ${bk.when}. Which new time suits you?`, { buttons: slots.map((s) => ({ id: `move:${bk.reference}@${s.startsAt}`, title: s.label.slice(0, 20) })) });
+  }
+
   // Free text.
   if (has(t, /\b(test ?drive|book|booking|appointment|schedule a visit|inspection|fitting|reservation|come (and|to) see|visit (the|your) (showroom|shop|office))\b/)) {
     const wanted = searchProducts(ctx.products, text, 1)[0];

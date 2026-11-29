@@ -413,6 +413,11 @@ export const bookingTypes = pgTable("booking_types", {
   capacity: integer("capacity").notNull().default(1),
   location: text("location"),
   requirements: text("requirements"), // "Bring a valid driver's licence"
+  /**
+   * Also tell this address about every booking, cancellation and change, with a calendar invite. Point it at
+   * EJO's support mailbox (e.g. service@) and each booking becomes a support request for the service team.
+   */
+  notifyEmail: text("notify_email"),
   active: boolean("active").notNull().default(true),
 });
 

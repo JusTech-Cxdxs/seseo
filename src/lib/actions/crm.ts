@@ -388,6 +388,8 @@ export async function setBookingStatus(form: FormData) {
       createdBy: "system",
     });
   }
+  const { announceBooking } = await import("@/lib/bookings");
+  await announceBooking(b.id, status === "cancelled" ? "cancelled" : status === "no_show" ? "no_show" : status === "completed" ? "completed" : "confirmed");
   await audit({ businessId: ws.business.id, actor: ws.user.id, action: "booking.status", target: b.id, detail: { from: b.status, to: status } });
   revalidatePath("/app/bookings");
 }
@@ -443,6 +445,7 @@ export async function saveBookingType(_: FormState, form: FormData): Promise<For
       capacity,
       hours,
       location: str(form, "location", 200) || null,
+      notifyEmail: /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(str(form, "notifyEmail", 200)) ? str(form, "notifyEmail", 200).toLowerCase() : null,
       requirements: str(form, "requirements", 300) || null,
       active: form.get("active") === "on",
     };

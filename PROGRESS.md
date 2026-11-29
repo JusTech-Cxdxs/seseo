@@ -53,3 +53,12 @@ Later: ads, LinkedIn.
 - New: fixed the WhatsApp delivery: template variables can't contain line breaks, so the brief is flattened for the template; when the owner has messaged the business in the last 24h it goes as a **free normal message**.
 - New: WhatsApp charges this month appear in the brief; the brief links to the full page.
 - Tests: `tests/integration/brief.test.ts`.
+
+### 6. Booking flows linked to EJO: done
+- Bookings made in **approval mode** are held as "requested" and only confirmed (and announced) when a person approves the reply.
+- Each booking type can **email every booking, move and cancellation with a calendar invite** to an address, meant for EJO's service mailbox (becomes an EJO support request; one thread per booking reference).
+- **API for EJO** (or anything else): `GET/PATCH /api/v1/bookings/<reference>` to confirm, move, complete, mark no-show or cancel; the customer is told in their chat.
+- Customers **reschedule or cancel by chatting**; reminders move with the booking. New agent tools: `my_bookings`, `reschedule_booking`, `cancel_booking`.
+- New webhook `booking.updated`.
+- **EJO side** (branch `claude/sales-robot-repo-setup-mfxgzv` in ejo100): service-due reminders also go to Seseo, which offers a slot on WhatsApp (plus the earlier ready-for-collection and checkout links). All no-ops until configured.
+- Tests: `tests/integration/bookings-ejo.test.ts`.

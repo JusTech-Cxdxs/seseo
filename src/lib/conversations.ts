@@ -410,6 +410,11 @@ export async function approveDraft(messageId: string, businessId: string, userId
     .where(eq(schema.messages.id, m.id));
   await db.update(schema.conversations).set({ status: "waiting_customer", lastMessageAt: new Date(), lastPreview: text.slice(0, 140), unread: 0 }).where(eq(schema.conversations.id, m.conversationId));
   await enqueue("message.send", { messageId: m.id }, { businessId, lockKey: `send:${m.conversationId}`, maxAttempts: 6 });
+  const created = ((m.meta ?? {}) as { created?: { bookings?: string[] } }).created;
+  if (created?.bookings?.length) {
+    const { confirmBookings } = await import("@/lib/bookings");
+    await confirmBookings(businessId, created.bookings);
+  }
   if (edited) {
     // The correction becomes a suggested answer the agent can learn from, once a person approves it.
     const [q] = await db

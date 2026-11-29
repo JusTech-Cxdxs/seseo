@@ -42,25 +42,26 @@ Only public `https://` addresses are accepted (private networks and cloud metada
 
 ## EJO 100
 
-EJO already has customers, vehicles, job cards and its own assistant (Enyo) for staff. The link:
+EJO runs the workshop (job cards, service visits with a supervisor and approvals); Seseo talks to customers.
+What is wired today (all optional on the EJO side: nothing happens until `SESEO_API_URL` and
+`SESEO_API_KEY` are set in EJO):
 
-| When this happens in EJO | EJO calls | Seseo does |
+| When | What happens | Where |
 |---|---|---|
-| A customer is created or updated | `POST /api/v1/contacts` with `external_ref` = EJO customer id | One customer record across both systems |
-| A vehicle is delivered (PDI passed) | `POST /api/v1/events` `vehicle.delivered` | After-sale check-in a week later, service reminder later |
-| A job card is closed | `POST /api/v1/events` `job.completed` | "Your vehicle is ready" on WhatsApp |
-| A service falls due | `POST /api/v1/events` `service.due` | Offers a service booking |
-| Parts catalogue changes | `POST /api/v1/products` | The agent quotes current prices |
+| EJO sends a service-due reminder email | EJO also sends `service.due` to Seseo; the agent follows up on WhatsApp and offers a service slot | `apps/portal/lib/service-reminders-core.ts` |
+| A job card reaches *ready for collection* | `job.completed`: the customer is told on WhatsApp | `apps/portal/lib/actions/workshop.ts` |
+| A job card is checked out | `service.completed` with a follow-up three days later ("how is the vehicle running?") | same |
+| The agent books a service (or test drive, visit...) | The booking type's **notify address** gets an email with a calendar invite, subject `[BK-…] New vehicle service: name, time`. Point it at EJO's service support mailbox: EJO turns it into a support request for the service team, who create the service visit with its supervisor as usual. Moves and cancellations arrive on the same thread | Seseo: Bookings → booking type → "Also email every booking to" |
+| EJO staff confirm, move, complete, mark no-show or cancel | `PATCH /api/v1/bookings/<BK-reference>` with `status` and/or `starts_at` (+ `reason`); Seseo tells the customer in their chat (inside the 24 h window, or with the channel's `booking_update` template) | Seseo API |
+| Anything changes on a booking | Webhooks `booking.created`, `booking.updated`, `booking.cancelled` for systems that want them | Seseo webhooks |
 
-| When this happens in Seseo | Webhook | EJO does |
-|---|---|---|
-| A service booking is made | `booking.created` (type `service`) | Creates the appointment / job card at check-in |
-| An order is paid | `order.paid` | Records the receipt; the daily SAP postings file picks it up |
-| A chat needs a person | `conversation.handoff` | Raises a support request in EJO's support centre |
+Why not create EJO service visits directly? EJO requires an accountable supervisor and approvals at
+creation; an outside system creating them would skip those rules. The email-to-support route keeps EJO's
+process intact and needs no EJO change. A direct EJO endpoint can be added later if you want it
+(DECISIONS.md #9).
 
-Put the Seseo key in EJO's environment (`SESEO_API_URL`, `SESEO_API_KEY`) and the webhook secret in
-`SESEO_WEBHOOK_SECRET`; nothing else changes in EJO's own flows. Enyo stays the staff assistant; Seseo is
-the customer-facing sales agent.
+Customers can also move or cancel their own bookings by chatting ("I can't make it, please reschedule");
+the agent offers free times and the reminder moves with the booking.
 
 ## Dealership websites (Isuzu Nigeria, Kewalram, Chanrai)
 

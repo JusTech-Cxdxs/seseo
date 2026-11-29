@@ -23,6 +23,7 @@ export type JobKind =
   | "conversion.send"
   | "contact.enrich"
   | "contact.summarize"
+  | "booking.notify"
   | "sweep";
 
 export type EnqueueOpts = {

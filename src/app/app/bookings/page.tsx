@@ -54,6 +54,11 @@ function TypeForm({ t }: { t?: BookingType }) {
           <label htmlFor={`bt-req-${p}`} className="label">What to bring</label>
           <input id={`bt-req-${p}`} name="requirements" defaultValue={t?.requirements ?? ""} className="input" placeholder="A valid driver’s licence" />
         </div>
+        <div className="sm:col-span-6">
+          <label htmlFor={`bt-ntf-${p}`} className="label">Also email every booking to (optional)</label>
+          <input id={`bt-ntf-${p}`} name="notifyEmail" type="email" defaultValue={t?.notifyEmail ?? ""} className="input" placeholder="service@yourcompany.com (EJO's service mailbox turns it into a request)" />
+          <p className="mt-1 text-xs text-ink-3">Each new, moved or cancelled booking is emailed here with a calendar invite. Point it at EJO&apos;s support mailbox so the workshop sees it.</p>
+        </div>
       </div>
       <fieldset>
         <legend className="label">Open hours (leave a day empty when closed)</legend>

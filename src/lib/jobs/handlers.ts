@@ -59,6 +59,11 @@ export async function runJob(job: ClaimedJob) {
     case "conversion.send":
       await sendConversion(String(p.orderId));
       return;
+    case "booking.notify": {
+      const { notifyBooking } = await import("@/lib/bookings");
+      await notifyBooking(String(p.bookingId), p.event as "created");
+      return;
+    }
     case "contact.summarize": {
       const { summarizeContact } = await import("@/lib/memory");
       await summarizeContact(String(p.contactId));
