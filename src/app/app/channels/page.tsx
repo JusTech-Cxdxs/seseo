@@ -1,0 +1,251 @@
+import { asc, eq } from "drizzle-orm";
+import { db, schema } from "@/db";
+import { ActionForm, Submit } from "@/components/forms";
+import { ChannelBadge, PageHeader, Status, timeAgo } from "@/components/ui";
+import { connectChannel, deleteChannel, saveWebchat, setChannelStatus } from "@/lib/actions/workspace";
+import { requireWorkspace } from "@/lib/auth";
+import { ADAPTERS, CHANNEL_KINDS, type ChannelKind } from "@/lib/channels";
+import { env } from "@/lib/env";
+import { OnceForm, Snippet } from "../_kit/client";
+
+export const metadata = { title: "Channels" };
+export const dynamic = "force-dynamic";
+
+type Channel = typeof schema.channels.$inferSelect;
+
+const BLURB: Record<ChannelKind, string> = {
+  whatsapp: "WhatsApp Business Cloud API. Answer chats, send payment links and approved reminders.",
+  instagram: "DMs, comments on your posts and publishing pictures and reels.",
+  messenger: "Facebook Page messages, comments and posts.",
+  tiktok: "Comments and business messages, and posting videos.",
+  linkedin: "Comments on your company page and company posts.",
+  email: "Answer emails to a sales inbox.",
+  webchat: "The chat bubble on your own website.",
+  telegram: "A Telegram bot that answers like your team.",
+  sms: "Text messages through Termii, for customers without data.",
+};
+
+function Field({ id, name, label, type = "text", placeholder, required, defaultValue, help }: { id: string; name: string; label: string; type?: string; placeholder?: string; required?: boolean; defaultValue?: string; help?: string }) {
+  return (
+    <div>
+      <label className="label" htmlFor={id}>{label}</label>
+      <input id={id} name={name} type={type} className="input" placeholder={placeholder} required={required} defaultValue={defaultValue} autoComplete="off" />
+      {help ? <p className="mt-1 text-xs text-ink-3">{help}</p> : null}
+    </div>
+  );
+}
+
+function ConnectFields({ kind }: { kind: ChannelKind }) {
+  const f = (n: string) => `${kind}-${n}`;
+  const token = <Field id={f("token")} name="accessToken" type="password" label="Access token" placeholder="Paste the long-lived token" help="Stored locked. Leave empty when updating to keep the saved one." />;
+  switch (kind) {
+    case "whatsapp":
+      return (
+        <>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Field id={f("pnid")} name="phoneNumberId" label="Phone number ID" required placeholder="1098…" />
+            <Field id={f("waba")} name="wabaId" label="WhatsApp Business Account ID" placeholder="1203…" />
+            <Field id={f("num")} name="displayNumber" label="Display number" placeholder="+234 803 123 4567" />
+          </div>
+          {token}
+          <fieldset className="space-y-2">
+            <legend className="label">Approved template names (used outside the 24-hour window)</legend>
+            <div className="grid gap-2 sm:grid-cols-2">
+              <Field id={f("t1")} name="tpl_booking_reminder" label="Booking reminder" placeholder="booking_reminder" />
+              <Field id={f("t2")} name="tpl_payment_reminder" label="Payment reminder" placeholder="payment_reminder" />
+              <Field id={f("t3")} name="tpl_nudge" label="Follow-up nudge" placeholder="nudge" />
+              <Field id={f("t4")} name="tpl_first_contact" label="First contact (website enquiry)" placeholder="first_contact" />
+            </div>
+          </fieldset>
+        </>
+      );
+    case "instagram":
+      return (
+        <>
+          <Field id={f("id")} name="igUserId" label="Instagram user ID" required />
+          {token}
+          <div>
+            <label className="label" htmlFor={f("login")}>Connected with</label>
+            <select id={f("login")} name="login" className="input" defaultValue="instagram">
+              <option value="instagram">Instagram login</option>
+              <option value="facebook">Facebook login (through a Page)</option>
+            </select>
+          </div>
+        </>
+      );
+    case "messenger":
+      return (
+        <>
+          <Field id={f("id")} name="pageId" label="Page ID" required />
+          <Field id={f("token")} name="accessToken" type="password" label="Page access token" help="Stored locked. Leave empty when updating to keep the saved one." />
+        </>
+      );
+    case "tiktok":
+      return (
+        <>
+          <Field id={f("id")} name="businessId" label="TikTok business ID" required />
+          {token}
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div>
+              <label className="label" htmlFor={f("mode")}>Posting</label>
+              <select id={f("mode")} name="publishMode" className="input" defaultValue="remind">
+                <option value="auto">Post for me</option>
+                <option value="remind">Remind me to post</option>
+              </select>
+            </div>
+            <label className="flex items-center gap-2 self-end pb-2 text-sm">
+              <input type="checkbox" name="audited" /> Our TikTok app is audited (public posts)
+            </label>
+          </div>
+        </>
+      );
+    case "linkedin":
+      return (
+        <>
+          <Field id={f("id")} name="organizationId" label="Organization ID" required placeholder="12345678" />
+          {token}
+        </>
+      );
+    case "email":
+      return <Field id={f("addr")} name="address" type="email" label="Inbox address" required placeholder="sales@yourbusiness.com" help="We'll give you a private webhook address for your email provider." />;
+    case "telegram":
+      return <Field id={f("bot")} name="botToken" type="password" label="Bot token from @BotFather" placeholder="123456789:AA…" />;
+    case "sms":
+      return (
+        <>
+          <Field id={f("sid")} name="senderId" label="Sender ID" required placeholder="MyShop" help="3 to 11 letters, registered with Termii." />
+          <Field id={f("key")} name="apiKey" type="password" label="Termii API key" />
+        </>
+      );
+    case "webchat":
+      return <Field id={f("name")} name="name" label="Name" placeholder="Website chat" />;
+  }
+}
+
+function WebchatSettings({ ch }: { ch: Channel }) {
+  const cfg = ch.config as { color?: string; greeting?: string; title?: string; allowedOrigins?: string[] };
+  const snippet = `<script src="${env.appUrl}/widget.js" data-seseo="${ch.externalId}" async></script>`;
+  return (
+    <div className="mt-3 space-y-3 border-t border-line pt-3">
+      <p className="text-sm font-semibold">Put this just before &lt;/body&gt; on every page of your website:</p>
+      <Snippet code={snippet} testId="embed-snippet" />
+      <ActionForm action={saveWebchat} className="space-y-3">
+        <input type="hidden" name="id" value={ch.id} />
+        <div className="grid gap-3 sm:grid-cols-3">
+          <Field id={`wc-n-${ch.id}`} name="name" label="Name" defaultValue={ch.name} />
+          <Field id={`wc-t-${ch.id}`} name="title" label="Title on the chat" defaultValue={cfg.title ?? ""} placeholder="Chat with us" />
+          <div>
+            <label className="label" htmlFor={`wc-c-${ch.id}`}>Colour</label>
+            <input id={`wc-c-${ch.id}`} name="color" type="color" className="input h-10 p-1" defaultValue={cfg.color ?? "#1D4ED8"} />
+          </div>
+        </div>
+        <Field id={`wc-g-${ch.id}`} name="greeting" label="Greeting" defaultValue={cfg.greeting ?? ""} placeholder="Hi! How can we help you today?" />
+        <div>
+          <label className="label" htmlFor={`wc-o-${ch.id}`}>Only on these websites (one per line, empty = anywhere)</label>
+          <textarea id={`wc-o-${ch.id}`} name="allowedOrigins" rows={2} className="input font-mono text-xs" defaultValue={(cfg.allowedOrigins ?? []).join("\n")} placeholder="https://www.yourbusiness.com" />
+        </div>
+        <Submit className="btn-ghost">Save chat settings</Submit>
+      </ActionForm>
+    </div>
+  );
+}
+
+function ConnectedRow({ ch }: { ch: Channel }) {
+  const paused = ch.status === "paused";
+  const cfg = ch.config as Record<string, unknown>;
+  return (
+    <li className="rounded-xl border border-line p-3" data-testid={`channel-${ch.id}`}>
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="min-w-0 flex-1">
+          <span className="block font-semibold">{ch.name}</span>
+          <span className="block text-xs break-all text-ink-3">
+            {ch.externalId}
+            {ch.secrets ? " · token saved ••••" : ""}
+            {cfg.publishMode ? ` · posting: ${cfg.publishMode === "remind" ? "remind me" : "automatic"}` : ""}
+          </span>
+        </span>
+        <Status s={ch.status} />
+      </div>
+      <p className="mt-1 text-xs text-ink-3">{ch.lastEventAt ? `Last message ${timeAgo(ch.lastEventAt)} ago` : "Nothing received yet"}</p>
+      {ch.lastError ? <p className="mt-1 rounded-lg bg-bad-soft px-2 py-1 text-xs text-bad">{ch.lastError}</p> : null}
+      <div className="mt-2 flex flex-wrap gap-2">
+        <form action={setChannelStatus}>
+          <input type="hidden" name="id" value={ch.id} />
+          <input type="hidden" name="status" value={paused ? "active" : "paused"} />
+          <button className="btn-ghost px-3 py-1 text-xs">{paused ? "Resume" : "Pause"}</button>
+        </form>
+        <details className="relative">
+          <summary className="btn-ghost cursor-pointer list-none px-3 py-1 text-xs text-bad">Delete…</summary>
+          <form action={deleteChannel} className="mt-2 rounded-xl bg-bad-soft p-3 text-xs text-bad">
+            <input type="hidden" name="id" value={ch.id} />
+            <p>This also deletes every conversation on this channel. Pause it instead if you may come back.</p>
+            <button className="btn-danger mt-2 px-3 py-1 text-xs">Yes, delete it</button>
+          </form>
+        </details>
+      </div>
+      {ch.kind === "webchat" ? <WebchatSettings ch={ch} /> : null}
+    </li>
+  );
+}
+
+export default async function ChannelsPage() {
+  const ws = await requireWorkspace("channels.manage");
+  const channels = await db.select().from(schema.channels).where(eq(schema.channels.businessId, ws.business.id)).orderBy(asc(schema.channels.createdAt));
+
+  return (
+    <div className="mx-auto max-w-6xl">
+      <PageHeader title="Channels" subtitle="Where customers reach you. Connect each account once; the agent answers on all of them from one inbox." />
+
+      <section className="card mb-6 space-y-3 p-5" aria-labelledby="hooks-h">
+        <h2 id="hooks-h" className="font-bold">Webhook addresses for your developer apps</h2>
+        <p className="text-sm text-ink-2">In your Meta app (WhatsApp, Instagram and Messenger share one) and your TikTok app, set the callback URL to:</p>
+        <div className="grid gap-3 md:grid-cols-2">
+          <div>
+            <p className="label">Meta (WhatsApp, Instagram, Messenger)</p>
+            <Snippet code={`${env.appUrl}/api/webhooks/meta`} testId="meta-webhook-url" />
+          </div>
+          <div>
+            <p className="label">TikTok</p>
+            <Snippet code={`${env.appUrl}/api/webhooks/tiktok`} />
+          </div>
+        </div>
+      </section>
+
+      <div className="grid gap-4 md:grid-cols-2">
+        {CHANNEL_KINDS.map((kind) => {
+          const a = ADAPTERS[kind];
+          const mine = channels.filter((c) => c.kind === kind);
+          const can = [a.capabilities.dm && "messages", a.capabilities.comments && "comments", a.capabilities.publish && "posting", a.capabilities.templates && "templates", a.capabilities.buttons && "buttons"].filter(Boolean) as string[];
+          return (
+            <section key={kind} className="card p-5" aria-labelledby={`h-${kind}`} data-testid={`channel-card-${kind}`}>
+              <div className="flex items-center gap-2">
+                <ChannelBadge kind={kind} />
+                <h2 id={`h-${kind}`} className="text-lg font-bold">{a.label}</h2>
+                {mine.length ? <span className="chip ml-auto bg-ok-soft text-ok">{mine.length} connected</span> : null}
+              </div>
+              <p className="mt-1 text-sm text-ink-2">{BLURB[kind]}</p>
+              <div className="mt-2 flex flex-wrap gap-1">
+                {can.map((c) => (
+                  <span key={c} className="chip bg-panel-2 text-ink-2">{c}</span>
+                ))}
+                <span className="chip bg-panel-2 text-ink-2">{a.windowHours ? `reply within ${a.windowHours}h of their last message` : "no reply window"}</span>
+              </div>
+
+              {mine.length ? <ul className="mt-4 space-y-2">{mine.map((ch) => <ConnectedRow key={ch.id} ch={ch} />)}</ul> : null}
+
+              <details className="mt-4" open={!mine.length && kind === "whatsapp"}>
+                <summary className="cursor-pointer text-sm font-semibold text-brand">{kind === "webchat" ? "Add another website chat" : mine.length ? "Connect another or update a token" : `Connect ${a.label}`}</summary>
+                <div className="mt-3">
+                  <OnceForm action={connectChannel} submit={kind === "webchat" ? "Add website chat" : `Connect ${a.label}`} testId={`connect-${kind}`} onceTestId={`connect-${kind}-once`}>
+                    <input type="hidden" name="kind" value={kind} />
+                    <ConnectFields kind={kind} />
+                  </OnceForm>
+                </div>
+              </details>
+            </section>
+          );
+        })}
+      </div>
+    </div>
+  );
+}

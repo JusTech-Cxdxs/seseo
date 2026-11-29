@@ -35,7 +35,7 @@ export default async function ConversationPage({ params, searchParams }: { param
   const cur = ws.business.currency;
 
   return (
-    <div className="grid h-[calc(100dvh-3rem)] gap-4 lg:grid-cols-[340px_1fr] xl:grid-cols-[340px_1fr_320px]">
+    <div className="grid h-[calc(100dvh-3rem)] gap-4 lg:grid-cols-[320px_1fr] 2xl:grid-cols-[340px_1fr_320px]">
       <AutoRefresh ms={3000} />
       <div className="hidden min-h-0 lg:block">
         <InboxList businessId={ws.business.id} activeId={id} filter={sp.f ?? "all"} channel={sp.ch} q={sp.q} />
@@ -44,8 +44,8 @@ export default async function ConversationPage({ params, searchParams }: { param
       <section className="card flex min-h-0 flex-col overflow-hidden" aria-label="Conversation">
         <header className="flex flex-wrap items-center gap-3 border-b border-line px-4 py-3">
           <Link href="/app" className="btn-ghost px-2 py-1 lg:hidden">←</Link>
-          <div className="min-w-0 flex-1">
-            <div className="flex items-center gap-2">
+          <div className="min-w-[14rem] flex-1">
+            <div className="flex flex-wrap items-center gap-2">
               <h1 className="truncate text-lg font-bold">{contact.name ?? contact.phone ?? "Visitor"}</h1>
               <ChannelBadge kind={channel.kind} withLabel />
               <Status s={conv.status} />
@@ -74,6 +74,15 @@ export default async function ConversationPage({ params, searchParams }: { param
             </form>
           </div>
         </header>
+        <div className="flex flex-wrap gap-x-4 gap-y-1 border-b border-line px-4 py-2 text-xs text-ink-2 2xl:hidden" data-testid="customer-strip">
+          <Link href={`/app/customers/${contact.id}`} className="font-semibold text-brand">Customer profile →</Link>
+          <span>{contact.stage}</span>
+          {facts.slice(0, 4).map((f) => (
+            <span key={f.id}>
+              {f.label}: <b>{f.value}</b>
+            </span>
+          ))}
+        </div>
         {conv.handoffReason && conv.mode === "human" ? (
           <p className="border-b border-line bg-warn-soft px-4 py-2 text-sm text-warn">The agent passed this chat to a person: {conv.handoffReason}</p>
         ) : null}
@@ -122,7 +131,7 @@ export default async function ConversationPage({ params, searchParams }: { param
         </div>
       </section>
 
-      <aside className="hidden min-h-0 space-y-4 overflow-y-auto xl:block" aria-label="Customer">
+      <aside className="hidden min-h-0 space-y-4 overflow-y-auto 2xl:block" aria-label="Customer">
         <div className="card p-4">
           <p className="text-xs font-semibold text-ink-3 uppercase">Customer</p>
           <Link href={`/app/customers/${contact.id}`} className="mt-1 block font-display text-lg font-bold hover:text-brand">{contact.name ?? "Unknown name"}</Link>

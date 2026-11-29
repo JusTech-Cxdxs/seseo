@@ -1,3 +1,5 @@
+import { and, eq } from "drizzle-orm";
+import { db, schema } from "@/db";
 import { formatMoney } from "@/lib/money";
 import type { OutboundMessage } from "@/lib/channels";
 import type { AgentContext } from "./context";
@@ -51,13 +53,10 @@ export async function offlineReply(ctx: Ctx, text: string, lang: Lang, buttonId?
 
   // Buttons we sent earlier.
   const btn = buttonId ?? "";
-  if (btn.startsWith("slot:")) {
-    const [typeKey, iso] = btn.slice(5).split("@");
-    const r = await call("book", { booking_type: typeKey, starts_at: iso, product_id: ctx.facts.find((f) => f.label === "Interested in")?.value });
-    if (!r.ok) return done(String(r.data));
-    const d = r.data as { reference: string; type: string; requirements?: string; location?: string };
-    return done(`Booked! Your ${d.type.toLowerCase()} reference is ${d.reference}.${d.requirements ? ` ${d.requirements}` : ""}${d.location ? ` Location: ${d.location}.` : ""} I'll send you a reminder before the time.`);
-  }
+  const pending = ctx.facts.find((f) => f.label === "Pending booking");
+  if (btn.startsWith("slot:")) return bookSlot(btn.slice(5));
+  // They picked a time earlier and we asked for their details: book now if we have them.
+  if (pending && ctx.contact.name && (ctx.contact.phone || ctx.contact.email)) return bookSlot(pending.value);
   if (btn.startsWith("buy:")) return buy(btn.slice(4), 1);
   if (btn === "human") {
     await call("handoff_to_human", { reason: "Customer tapped 'Talk to a person'", priority: 1 });
@@ -120,6 +119,23 @@ export async function offlineReply(ctx: Ctx, text: string, lang: Lang, buttonId?
     lang === "pcm" ? "I never too understand. Wetin you wan buy or wetin I fit help you with? You fit also talk to person." : "Sorry, I didn't quite get that. What would you like to buy or know about? You can also talk to a person.",
     { buttons: [{ id: "human", title: "Talk to a person" }] },
   );
+
+  async function bookSlot(slot: string) {
+    const [typeKey, iso] = slot.split("@");
+    if (!ctx.contact.name || (!ctx.contact.phone && !ctx.contact.email && ctx.channel.kind !== "whatsapp")) {
+      await call("remember_fact", { label: "Pending booking", value: slot, kind: "intent" });
+      return done(lang === "pcm" ? "Make I hold that time for you. Abeg send your full name and phone number." : "Great choice! To confirm it, please send your full name and phone number.");
+    }
+    const r = await call("book", { booking_type: typeKey, starts_at: iso, product_id: ctx.facts.find((f) => f.label === "Interested in")?.value });
+    if (pending) await forget("Pending booking");
+    if (!r.ok) return done(String(r.data));
+    const d = r.data as { reference: string; type: string; requirements?: string; location?: string };
+    return done(`Booked! Your ${d.type.toLowerCase()} reference is ${d.reference}.${d.requirements ? ` ${d.requirements}` : ""}${d.location ? ` Location: ${d.location}.` : ""} I'll send you a reminder before the time.`);
+  }
+
+  async function forget(label: string) {
+    await db.delete(schema.contactFacts).where(and(eq(schema.contactFacts.contactId, ctx.contact.id), eq(schema.contactFacts.label, label)));
+  }
 
   async function offerSlots(typeKey: string, productId?: string) {
     if (productId) await call("remember_fact", { label: "Interested in", value: productId, kind: "intent" });

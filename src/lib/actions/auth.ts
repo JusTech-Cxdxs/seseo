@@ -20,13 +20,16 @@ const safeNext = (v: FormDataEntryValue | null) => {
 export async function login(_: FormState, form: FormData): Promise<FormState> {
   const email = String(form.get("email") ?? "").trim().toLowerCase();
   const password = String(form.get("password") ?? "");
-  if (!(await rateLimit(`login:${await clientKey()}`, 20, 15 * 60_000, { failClosed: true }))) return { error: "Too many attempts. Try again in 15 minutes." };
+  // Only failed attempts count, so a team behind one office address can sign in freely.
+  const ipKey = `login-fail:${await clientKey()}`;
+  if (!(await rateLimit(ipKey, 20, 15 * 60_000, { failClosed: true, cost: 0 }))) return { error: "Too many attempts. Try again in 15 minutes." };
   const user = await findUserByEmail(email);
   if (user?.lockedUntil && user.lockedUntil > new Date()) return { error: "This account is locked for a few minutes after too many wrong passwords." };
   // Same work and same message whether or not the email exists.
   const ok = user ? await checkPassword(password, user.passwordHash) : await checkPassword(password, "$2b$12$JGA6glc7TtHPNderLEtirujS4/iAqWQtTK4CpJWZLhXm5B/Kz76pC").catch(() => false);
   if (!user || !ok) {
     if (user) await recordFailedLogin(email);
+    await rateLimit(ipKey, 20, 15 * 60_000, { failClosed: true });
     return { error: "That email and password don't match." };
   }
   await startSession(user);

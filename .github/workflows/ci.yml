@@ -1,0 +1,59 @@
+name: CI
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env: { POSTGRES_USER: seseo, POSTGRES_PASSWORD: seseo, POSTGRES_DB: seseo }
+        ports: ["5432:5432"]
+        options: --health-cmd "pg_isready -U seseo" --health-interval 5s --health-retries 10
+    env:
+      DATABASE_URL: postgresql://seseo:seseo@localhost:5432/seseo
+      TEST_DATABASE_URL: postgresql://seseo:seseo@localhost:5432/seseo_test
+      AUTH_SECRET: ci-only-secret-0123456789abcdef0123456789abcdef
+      APP_URL: http://localhost:3000
+      SESEO_DELIVERY: dry-run
+      META_APP_SECRET: local-meta-app-secret
+      META_VERIFY_TOKEN: local-verify-token
+      CRON_SECRET: ci-cron-secret
+      NEXT_TELEMETRY_DISABLED: 1
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run lint
+      - name: Migrations and seed (twice, to prove they are safe to repeat)
+        run: npm run db:setup && npm run db:setup
+      - name: Schema matches migrations
+        run: npx drizzle-kit check
+      - name: Unit and integration tests
+        run: |
+          PGPASSWORD=seseo psql -h localhost -U seseo -c "create database seseo_test" seseo
+          npm test
+      - run: npm run build
+      - name: Security audit (production dependencies)
+        run: npm audit --omit=dev --audit-level=high
+      - name: Start the app and the worker
+        run: |
+          cp -r public .next/standalone/ && cp -r .next/static .next/standalone/.next/
+          (cd .next/standalone && node server.js > ../../server.log 2>&1 &)
+          npm run worker > worker.log 2>&1 &
+          npx --yes wait-on@8 -t 60000 http://localhost:3000/api/health
+      - name: End-to-end tests
+        run: |
+          npx playwright install --with-deps chromium
+          npx playwright test --trace off
+      - name: Logs
+        if: always()
+        run: tail -n 150 server.log worker.log || true
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with: { name: playwright-report, path: playwright-report, retention-days: 7 }

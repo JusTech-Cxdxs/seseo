@@ -51,7 +51,7 @@ export async function clientKey() {
 export async function rateLimit(key: string, limit: number, windowMs: number, opts: { failClosed?: boolean; cost?: number } = {}): Promise<boolean> {
   try {
     const seconds = Math.max(1, Math.round(windowMs / 1000));
-    const cost = Math.max(1, Math.floor(opts.cost ?? 1));
+    const cost = Math.max(0, Math.floor(opts.cost ?? 1)); // 0 = only check
     const r = await db.execute<{ count: number }>(sql`
       insert into ${schema.rateLimits} (key, count, window_start) values (${key}, ${cost}, now())
       on conflict (key) do update set

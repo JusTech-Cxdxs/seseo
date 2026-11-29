@@ -10,6 +10,7 @@ import {
   text,
   timestamp,
   uniqueIndex,
+  unique,
   bigint,
 } from "drizzle-orm/pg-core";
 
@@ -248,7 +249,7 @@ export const conversations = pgTable(
   (t) => [
     index("conversations_inbox_idx").on(t.businessId, t.status, t.lastMessageAt),
     index("conversations_contact_idx").on(t.contactId),
-    uniqueIndex("conversations_thread_uq").on(t.channelId, t.contactId, t.kind, t.threadRef),
+    unique("conversations_thread_uq").on(t.channelId, t.contactId, t.kind, t.threadRef).nullsNotDistinct(),
   ],
 );
 

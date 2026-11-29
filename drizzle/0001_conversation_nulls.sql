@@ -1,0 +1,2 @@
+DROP INDEX "conversations_thread_uq";--> statement-breakpoint
+ALTER TABLE "conversations" ADD CONSTRAINT "conversations_thread_uq" UNIQUE NULLS NOT DISTINCT("channel_id","contact_id","kind","thread_ref");

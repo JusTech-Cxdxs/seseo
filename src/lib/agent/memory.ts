@@ -40,12 +40,15 @@ function iso(y: number, mo: number, d: number) {
   return dt.toISOString().slice(0, 10);
 }
 
-export function extractFacts(text: string): { facts: Fact[]; profile: { name?: string; email?: string; birthday?: string; city?: string } } {
+export function extractFacts(text: string): { facts: Fact[]; profile: { name?: string; email?: string; phone?: string; birthday?: string; city?: string } } {
   const facts: Fact[] = [];
-  const profile: { name?: string; email?: string; birthday?: string; city?: string } = {};
+  const profile: { name?: string; email?: string; phone?: string; birthday?: string; city?: string } = {};
 
-  const name = text.match(/\b(?:my name is|i am called|i'm called|call me|na me be|this is)\s+([A-Z][a-zA-Z'-]+(?:\s+[A-Z][a-zA-Z'-]+)?)/);
-  if (name) profile.name = name[1];
+  const phone = text.match(/(?:\+?234|0)[789][01]\d[\s-]?\d{3}[\s-]?\d{4}\b/);
+  if (phone) profile.phone = phone[0];
+
+  const name = after(text, /\b(?:my name is|i am called|i'm called|call me|na me be|this is)\s+/i, /^([A-Z][a-zA-Z'-]+(?:\s+[A-Z][a-zA-Z'-]+)?)/);
+  if (name) profile.name = name;
 
   const email = text.match(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i);
   if (email) profile.email = email[0].toLowerCase();
@@ -56,10 +59,10 @@ export function extractFacts(text: string): { facts: Fact[]; profile: { name?: s
     facts.push({ kind: "date", label: "Birthday", value: bday.startsWith("1900") ? bday.slice(5) : bday, confidence: 90 });
   }
 
-  const city = text.match(/\b(?:i(?:'m| am) (?:in|from|based in)|i dey|i live in|located in)\s+([A-Z][a-zA-Z]+(?:\s[A-Z][a-zA-Z]+)?)/);
-  if (city) profile.city = city[1];
+  const city = after(text, /\b(?:i(?:'m| am) (?:in|from|based in)|i dey|i live in|located in)\s+/i, /^([A-Z][a-zA-Z]+(?:\s[A-Z][a-zA-Z]+)?)/);
+  if (city) profile.city = city;
 
-  const budget = text.match(/\bbudget\D{0,15}((?:₦|n)?\s?[\d,.]+\s?(?:m|million|k)?)/i);
+  const budget = text.match(/\bbudget\b[^\d₦]{0,15}((?:₦|n)?\s?[\d,.]+\s?(?:m|million|k)?)/i);
   if (budget) facts.push({ kind: "budget", label: "Budget", value: budget[1].trim(), confidence: 85 });
 
   const colour = text.match(/\b(?:i (?:like|love|prefer|want)(?: the)?|in)\s+(white|black|red|blue|silver|grey|gray|green|gold|brown|yellow)\b/i);
@@ -71,8 +74,15 @@ export function extractFacts(text: string): { facts: Fact[]; profile: { name?: s
   const payday = text.match(/\b(after (?:payday|salary|month end|end of (?:the )?month)|when (?:i|dem) pay (?:me|salary))\b/i);
   if (payday) facts.push({ kind: "intent", label: "Buying timing", value: payday[1], confidence: 70 });
 
-  const company = text.match(/\b(?:my company|our company|i work (?:at|with|for)|we are)\s+([A-Z][\w&.-]+(?:\s[A-Z][\w&.-]+){0,3})/);
-  if (company) facts.push({ kind: "business", label: "Company", value: company[1], confidence: 70 });
+  const company = after(text, /\b(?:my company is|our company is|i work (?:at|with|for)|we are)\s+/i, /^([A-Z][\w&.-]+(?:\s[A-Z][\w&.-]+){0,3})/);
+  if (company) facts.push({ kind: "business", label: "Company", value: company, confidence: 70 });
 
   return { facts: facts.filter(allowedFact), profile };
+}
+
+/** Case-insensitive lead-in ("My name is"), then a case-sensitive capture (the capitalised name). */
+function after(text: string, lead: RegExp, capture: RegExp) {
+  const m = lead.exec(text);
+  if (!m) return null;
+  return capture.exec(text.slice(m.index + m[0].length))?.[1] ?? null;
 }

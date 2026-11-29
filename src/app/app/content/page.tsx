@@ -1,0 +1,175 @@
+import { and, asc, desc, eq, gte, isNull, lt, or } from "drizzle-orm";
+import { db, schema } from "@/db";
+import { ChannelBadge, Empty, PageHeader, Status } from "@/components/ui";
+import { deletePost, draftCaption, publishNow, savePost } from "@/lib/actions/workspace";
+import { requireWorkspace } from "@/lib/auth";
+import { ADAPTERS, type ChannelKind } from "@/lib/channels";
+import { formatMoney } from "@/lib/money";
+import { can } from "@/lib/permissions";
+import { addDays, localDay } from "@/lib/time";
+import { PostForm } from "../_kit/client";
+
+export const metadata = { title: "Posts & schedule" };
+export const dynamic = "force-dynamic";
+
+type Post = typeof schema.posts.$inferSelect;
+type Channel = typeof schema.channels.$inferSelect;
+
+function dayLabel(day: string, today: string) {
+  if (day === today) return "Today";
+  if (day === addDays(today, 1)) return "Tomorrow";
+  return new Intl.DateTimeFormat("en-NG", { weekday: "long", day: "numeric", month: "long", timeZone: "UTC" }).format(new Date(`${day}T12:00:00Z`));
+}
+
+function PostCard({ post, channels, tz, canPublish }: { post: Post; channels: Map<string, Channel>; tz: string; canPublish: boolean }) {
+  const time = post.scheduledAt ? new Intl.DateTimeFormat("en-NG", { timeZone: tz, hour: "numeric", minute: "2-digit" }).format(post.scheduledAt) : null;
+  const done = ["published", "reminder_sent", "publishing"].includes(post.status);
+  return (
+    <li className="card p-4" data-testid="post-item">
+      <div className="flex flex-wrap items-center gap-2">
+        {time ? <span className="font-display font-bold">{time}</span> : null}
+        <Status s={post.status} />
+        {post.mode === "remind" ? <span className="chip bg-ai-soft text-ai">reminder</span> : null}
+        <span className="ml-auto flex flex-wrap gap-1">
+          {post.channelIds.map((id) => {
+            const ch = channels.get(id);
+            return ch ? <ChannelBadge key={id} kind={ch.kind} /> : null;
+          })}
+        </span>
+      </div>
+      <div className="mt-2 flex gap-3">
+        {post.media[0] ? (
+          post.media[0].type === "image" ? (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img src={post.media[0].url} alt="" className="h-16 w-16 shrink-0 rounded-lg object-cover" />
+          ) : (
+            <span className="grid h-16 w-16 shrink-0 place-items-center rounded-lg bg-panel-2 text-xl" aria-label="Video">🎬</span>
+          )
+        ) : null}
+        <p className="line-clamp-4 min-w-0 flex-1 text-sm whitespace-pre-wrap">{post.caption || <span className="text-ink-3">No caption</span>}</p>
+      </div>
+      {Object.keys(post.results).length ? (
+        <ul className="mt-2 space-y-1 text-xs">
+          {Object.entries(post.results).map(([id, r]) => {
+            const ch = channels.get(id);
+            return (
+              <li key={id} className={r.ok ? "text-ok" : "text-bad"}>
+                {ch?.name ?? "Removed channel"}: {r.ok ? (r.externalId === "reminder" ? "reminder sent to you" : "posted") : `failed: ${r.error ?? "unknown error"}`}
+                {r.url ? (
+                  <>
+                    {" "}
+                    · <a href={r.url} className="underline" target="_blank" rel="noreferrer">view</a>
+                  </>
+                ) : null}
+              </li>
+            );
+          })}
+        </ul>
+      ) : null}
+      <div className="mt-3 flex flex-wrap gap-2">
+        {canPublish && !done ? (
+          <form action={publishNow}>
+            <input type="hidden" name="id" value={post.id} />
+            <button className="btn-primary px-3 py-1 text-xs" data-testid="publish-now">{post.status === "failed" || post.status === "partly_published" ? "Try again now" : "Publish now"}</button>
+          </form>
+        ) : null}
+        {post.status !== "publishing" ? (
+          <form action={deletePost}>
+            <input type="hidden" name="id" value={post.id} />
+            <button className="btn-ghost px-3 py-1 text-xs text-bad">Delete</button>
+          </form>
+        ) : null}
+      </div>
+    </li>
+  );
+}
+
+export default async function ContentPage() {
+  const ws = await requireWorkspace("content.edit");
+  const biz = ws.business;
+  const tz = biz.timezone;
+  const today = localDay(new Date(), tz);
+  const from = new Date(Date.now() - 14 * 86400_000);
+  const to = new Date(Date.now() + 31 * 86400_000);
+  const [posts, channels, products] = await Promise.all([
+    db
+      .select()
+      .from(schema.posts)
+      .where(and(eq(schema.posts.businessId, biz.id), or(isNull(schema.posts.scheduledAt), and(gte(schema.posts.scheduledAt, from), lt(schema.posts.scheduledAt, to)))))
+      .orderBy(asc(schema.posts.scheduledAt), desc(schema.posts.createdAt))
+      .limit(300),
+    db.select().from(schema.channels).where(eq(schema.channels.businessId, biz.id)),
+    db.select({ id: schema.products.id, name: schema.products.name, price: schema.products.price }).from(schema.products).where(and(eq(schema.products.businessId, biz.id), eq(schema.products.active, true))).orderBy(asc(schema.products.name)).limit(500),
+  ]);
+  const byId = new Map(channels.map((c) => [c.id, c]));
+  const publishable = channels.filter((c) => ADAPTERS[c.kind as ChannelKind]?.capabilities.publish && c.status !== "paused");
+  const canPublish = can(ws.role, "content.publish");
+
+  const drafts = posts.filter((p) => !p.scheduledAt);
+  const dated = posts.filter((p) => p.scheduledAt);
+  const upcoming = new Map<string, Post[]>();
+  const recent: Post[] = [];
+  for (const p of dated) {
+    const d = localDay(p.scheduledAt!, tz);
+    if (d < today) recent.push(p);
+    else upcoming.set(d, [...(upcoming.get(d) ?? []), p]);
+  }
+  const days = Array.from({ length: 30 }, (_, i) => addDays(today, i));
+
+  return (
+    <div className="mx-auto max-w-6xl">
+      <PageHeader title="Posts & schedule" subtitle={`Plan posts for the next 30 days. Times are in ${tz.replace("_", " ")}. Comments on them are answered by the agent.`} />
+
+      <div className="grid gap-6 lg:grid-cols-[1fr_400px]">
+        <section aria-labelledby="cal-h" className="min-w-0 space-y-6">
+          <h2 id="cal-h" className="sr-only">Schedule</h2>
+          {drafts.length ? (
+            <div>
+              <h3 className="mb-2 font-bold">Drafts</h3>
+              <ul className="space-y-3">{drafts.map((p) => <PostCard key={p.id} post={p} channels={byId} tz={tz} canPublish={canPublish} />)}</ul>
+            </div>
+          ) : null}
+          <div data-testid="schedule">
+            <h3 className="mb-2 font-bold">Next 30 days</h3>
+            {upcoming.size ? (
+              <ol className="space-y-4">
+                {days.map((d) => {
+                  const list = upcoming.get(d);
+                  if (!list) return null;
+                  return (
+                    <li key={d}>
+                      <p className="mb-2 text-xs font-semibold tracking-wide text-ink-3 uppercase">{dayLabel(d, today)}</p>
+                      <ul className="space-y-3">{list.map((p) => <PostCard key={p.id} post={p} channels={byId} tz={tz} canPublish={canPublish} />)}</ul>
+                    </li>
+                  );
+                })}
+              </ol>
+            ) : (
+              <Empty title="Nothing planned yet">Write a post on the right, or pick a product and let the agent draft the caption.</Empty>
+            )}
+          </div>
+          {recent.length ? (
+            <div>
+              <h3 className="mb-2 font-bold">Last two weeks</h3>
+              <ul className="space-y-3">{recent.reverse().map((p) => <PostCard key={p.id} post={p} channels={byId} tz={tz} canPublish={canPublish} />)}</ul>
+            </div>
+          ) : null}
+        </section>
+
+        <aside>
+          <section className="card p-5 lg:sticky lg:top-4" aria-labelledby="new-h">
+            <h2 id="new-h" className="mb-3 text-lg font-bold">New post</h2>
+            <PostForm
+              save={savePost}
+              draft={draftCaption}
+              channels={publishable.map((c) => ({ id: c.id, label: `${ADAPTERS[c.kind as ChannelKind].label} · ${c.name}` }))}
+              products={products.map((p) => ({ id: p.id, label: `${p.name} (${formatMoney(p.price, biz.currency)})` }))}
+              today={today}
+              canPublish={canPublish}
+            />
+          </section>
+        </aside>
+      </div>
+    </div>
+  );
+}

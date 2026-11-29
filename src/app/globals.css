@@ -106,38 +106,36 @@ h3,
   outline-offset: 2px;
 }
 
-@layer components {
-  .card {
-    @apply rounded-2xl border border-line bg-panel;
-  }
-  .btn {
-    @apply inline-flex items-center justify-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold transition disabled:opacity-50;
-  }
-  .btn-primary {
-    @apply btn bg-brand text-white hover:bg-brand-2;
-  }
-  .btn-ghost {
-    @apply btn border border-line bg-panel text-ink hover:bg-panel-2;
-  }
-  .btn-danger {
-    @apply btn bg-bad text-white hover:opacity-90;
-  }
-  .input {
-    @apply w-full rounded-xl border border-line bg-panel px-3 py-2 text-sm text-ink placeholder:text-ink-3 focus:border-brand focus:outline-none;
-  }
-  .label {
-    @apply mb-1 block text-xs font-semibold tracking-wide text-ink-2 uppercase;
-  }
-  .chip {
-    @apply inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-semibold;
-  }
-  .table {
-    @apply w-full text-left text-sm;
-  }
-  .table th {
+@utility card {
+  @apply rounded-2xl border border-line bg-panel;
+}
+@utility btn {
+  @apply inline-flex items-center justify-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold transition disabled:opacity-50;
+}
+@utility btn-primary {
+  @apply btn bg-brand text-white hover:bg-brand-2;
+}
+@utility btn-ghost {
+  @apply btn border border-line bg-panel text-ink hover:bg-panel-2;
+}
+@utility btn-danger {
+  @apply btn bg-bad text-white hover:opacity-90;
+}
+@utility input {
+  @apply w-full rounded-xl border border-line bg-panel px-3 py-2 text-sm text-ink placeholder:text-ink-3 focus:border-brand focus:outline-none;
+}
+@utility label {
+  @apply mb-1 block text-xs font-semibold tracking-wide text-ink-2 uppercase;
+}
+@utility chip {
+  @apply inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-semibold;
+}
+@utility table {
+  @apply w-full text-left text-sm;
+  & th {
     @apply border-b border-line px-3 py-2 text-xs font-semibold tracking-wide text-ink-3 uppercase;
   }
-  .table td {
+  & td {
     @apply border-b border-line px-3 py-2.5 align-top;
   }
 }

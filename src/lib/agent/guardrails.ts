@@ -68,12 +68,17 @@ export function checkReply(
     return { ok: false, reason: "claimed a payment that is not recorded" };
   }
 
-  // Amounts: ₦25,000,000 / NGN 25m / 2.5 million naira
-  const amounts = [...text.matchAll(/(?:₦|ngn\s?|n(?=\d))\s?([\d,]+(?:\.\d+)?)\s?(m|million|k)?|([\d,.]+)\s?(million|m|k)?\s?naira/gi)];
-  for (const m of amounts) {
-    const num = Number((m[1] ?? m[3] ?? "").replace(/,/g, ""));
+  // Amounts: ₦25,000,000 / NGN 25m / N25,000 / 2.5 million naira. "N" only counts on its own (not inside SO-2026-N7K2).
+  const amounts = [
+    ...[...text.matchAll(/(?:₦\s?|\bNGN\s?)(\d[\d,]*(?:\.\d+)?)\s?(m|million|k)?\b/gi)].map((m) => [m[1], m[2]] as const),
+    // "N25,000", "N2500", "N2.5m" are money; "N55" (a model name) is not.
+    ...[...text.matchAll(/(?<![\w-])N(\d{1,3}(?:,\d{3})+|\d{4,}|\d+(?:\.\d+)?(?=\s?(?:m|million|k)\b))\s?(m|million|k)?\b/g)].map((m) => [m[1], m[2]] as const),
+    ...[...text.matchAll(/(?<![\w₦-])(\d[\d,]*(?:\.\d+)?)\s?(million|m|k)?\s?naira\b/gi)].map((m) => [m[1], m[2]] as const),
+  ];
+  for (const [raw, unitRaw] of amounts) {
+    const num = Number((raw ?? "").replace(/,/g, ""));
     if (!Number.isFinite(num) || num === 0) continue;
-    const unit = (m[2] ?? m[4] ?? "").toLowerCase();
+    const unit = (unitRaw ?? "").toLowerCase();
     const major = num * (unit.startsWith("m") ? 1_000_000 : unit === "k" ? 1000 : 1);
     const minor = Math.round(major * 100);
     // Allow 1% rounding ("₦25.4m" for 25,350,000) in either direction.

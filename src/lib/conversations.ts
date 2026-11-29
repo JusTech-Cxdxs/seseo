@@ -65,10 +65,23 @@ export async function resolveContact(
         .values({ businessId: channel.businessId, name: from.name ?? from.username ?? null, phone, email, source: { channel: channel.kind, ...(source ?? {}) } })
         .returning()
     )[0];
-  await db
+  const claimed = await db
     .insert(schema.contactIdentities)
     .values({ businessId: channel.businessId, contactId: contact.id, channelKind: channel.kind, handle: from.handle, displayName: from.name ?? from.username ?? null })
-    .onConflictDoNothing();
+    .onConflictDoNothing()
+    .returning({ id: schema.contactIdentities.id });
+  if (!claimed.length) {
+    // Another worker handled this person's first message at the same moment: use its record.
+    const [winner] = await db
+      .select({ contactId: schema.contactIdentities.contactId })
+      .from(schema.contactIdentities)
+      .where(and(eq(schema.contactIdentities.businessId, channel.businessId), eq(schema.contactIdentities.channelKind, channel.kind), eq(schema.contactIdentities.handle, from.handle)));
+    if (winner && winner.contactId !== contact.id) {
+      if (created) await db.delete(schema.contacts).where(eq(schema.contacts.id, contact.id));
+      const [c] = await db.select().from(schema.contacts).where(eq(schema.contacts.id, winner.contactId));
+      return { contact: c, created: false };
+    }
+  }
   if (created) await emit(channel.businessId, "contact.created", { contactId: contact.id, name: contact.name, phone: contact.phone, email: contact.email, channel: channel.kind });
   return { contact, created };
 }
@@ -194,6 +207,8 @@ export async function learnFromMessage(businessId: string, contact: Contact, tex
   const patch: Partial<Contact> = { lastSeenAt: new Date() };
   if (profile.name && !contact.name) patch.name = profile.name;
   if (profile.email && !contact.email) patch.email = profile.email;
+  const phone = normalizePhone(profile.phone);
+  if (phone && !contact.phone) patch.phone = phone;
   if (profile.birthday) patch.birthday = profile.birthday;
   if (profile.city && !contact.city) patch.city = profile.city;
   const lang = detectLanguage(text);
