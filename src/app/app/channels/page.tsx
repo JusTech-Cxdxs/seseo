@@ -198,7 +198,15 @@ export default async function ChannelsPage({ searchParams }: { searchParams: Pro
   return (
     <div className="mx-auto max-w-6xl">
       <PageHeader title="Channels" subtitle="Where customers reach you. Connect each account once; the agent answers on all of them from one inbox." />
-      {sp.connected ? <p role="status" className="mb-4 rounded-xl bg-ok-soft px-3 py-2 text-sm text-ok">Connected {sp.connected === "tiktok" ? "TikTok" : sp.connected}. New posts can go there now.</p> : null}
+      {sp.connected ? <p role="status" className="mb-4 rounded-xl bg-ok-soft px-3 py-2 text-sm text-ok">Connected: {sp.connected === "tiktok" ? "TikTok" : sp.connected}.</p> : null}
+      <section className="card mb-6 flex flex-wrap items-center gap-4 p-5" aria-label="Quick connect">
+        <div className="min-w-[14rem] flex-1">
+          <h2 className="font-bold">Connect in one click</h2>
+          <p className="text-sm text-ink-2">Sign in and pick your accounts: Seseo saves the tokens securely and subscribes them to messages and comments. No ids to copy.</p>
+        </div>
+        <a href="/api/oauth/meta/start" className="btn-primary bg-[#1877F2] hover:bg-[#166fe5]" data-testid="meta-oauth">Continue with Facebook (Pages + Instagram)</a>
+        <a href="/api/oauth/tiktok/start" className="btn-primary bg-[#111827] hover:bg-black">Continue with TikTok</a>
+      </section>
       {sp.error ? <p role="alert" className="mb-4 rounded-xl bg-bad-soft px-3 py-2 text-sm text-bad">{sp.error.slice(0, 300)}</p> : null}
 
       <section className="card mb-6 space-y-3 p-5" aria-labelledby="hooks-h">

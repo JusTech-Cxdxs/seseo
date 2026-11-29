@@ -85,3 +85,9 @@ Later: ads, LinkedIn.
   - with no business picked, the dashboard could open a **different business** after data changed (now always the oldest first);
   - the agent offered **"Buy now" on out-of-stock items** (now says it's out of stock, suggests an in-stock alternative in the same category, remembers they're waiting).
 - Known, not fixed: a rare React hydration warning (#418) on `/app/customers`, seen in 2 of ~6 full runs, never in isolation or in development mode; no visible effect. CI retries once.
+
+### Extra: one-click connection for Facebook Pages and Instagram
+- **"Continue with Facebook"**: long-lived token, the Pages the owner ticked on Facebook's screen, each Page **subscribed to the webhooks automatically**, Messenger + linked Instagram channels saved with tokens encrypted; reconnecting updates rather than duplicates; a Page owned by another business is refused.
+- Channels page now opens with one-click buttons for Facebook/Instagram and TikTok.
+- WhatsApp one-click (Embedded Signup) needs Meta Tech Provider status (DECISIONS.md #14).
+- Tests: `tests/integration/meta-connect.test.ts`.
