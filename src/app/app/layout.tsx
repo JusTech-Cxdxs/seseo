@@ -11,7 +11,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   const ws = await requireWorkspace();
   const [counts] = await db
     .select({
-      human: sql<number>`count(*) filter (where ${schema.conversations.status} = 'needs_human')::int`,
+      human: sql<number>`count(*) filter (where ${schema.conversations.status} in ('needs_human','awaiting_approval'))::int`,
       unread: sql<number>`coalesce(sum(${schema.conversations.unread}) filter (where ${schema.conversations.status} <> 'closed'),0)::int`,
     })
     .from(schema.conversations)

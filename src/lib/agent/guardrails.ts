@@ -91,3 +91,39 @@ export function checkReply(
 }
 
 export const MAX_LENGTH: Record<string, number> = { whatsapp: 1500, instagram: 900, messenger: 1500, tiktok: 900, webchat: 1500, email: 6000, telegram: 3000, sms: 459, linkedin: 1200 };
+
+/**
+ * WhatsApp's Business Solution terms (from January 2026) forbid general-purpose AI assistants: the agent
+ * may only help with the business's own products, orders, bookings and support. Requests that are clearly
+ * something else (homework, essays, code, trivia, news, jokes, medical or legal advice) get a polite
+ * refusal without calling the model. A request that also mentions something the business sells is let
+ * through, since "write me a note for my brother's birthday gift" may be a sale.
+ */
+const OFF_TOPIC: RegExp[] = [
+  /\b(write|draft|compose|generate)\b.{0,30}\b(essay|poem|story|song|lyrics|speech|cv|resume|cover letter|article|code|program|script|thesis|assignment)\b/i,
+  /\b(homework|assignment|exam question|past question|jamb|waec|neco|thesis|dissertation)\b/i,
+  /\b(solve|calculate|differentiate|integrate)\b.{0,40}(\d|equation|x\b|formula)/i,
+  /\b(python|javascript|java|sql|html|css|react|excel formula)\b.{0,30}\b(code|function|error|bug|program)\b/i,
+  /\b(capital (city )?of|who (is|was) the (president|governor|king|founder)|when did .{3,40} (start|end|happen)|how many (people|countries))\b/i,
+  /\b(tell me a joke|joke for me|riddle|horoscope|lottery numbers|betting tips?|sure odds|football prediction)\b/i,
+  /\b(latest news|what happened in|election results)\b/i,
+  /\b(diagnos|symptoms? of|what (drug|medicine) (should|can) i take|is it safe to take)\b/i,
+  /\b(are you chatgpt|chatgpt|gemini|act as (a|an|my)|pretend (to be|you are)|roleplay|role-play)\b/i,
+  /\b(translate|meaning of) .{0,40}\b(into|to) (english|french|yoruba|hausa|igbo|pidgin|spanish|chinese)\b/i,
+];
+
+export function offTopic(text: string, businessWords: string[] = []): boolean {
+  const t = text.toLowerCase();
+  if (!OFF_TOPIC.some((re) => re.test(t))) return false;
+  // Mentions something the business sells or does: let the agent handle it.
+  return !businessWords.some((w) => w.length > 3 && t.includes(w.toLowerCase()));
+}
+
+export const SCOPE_REPLY: Record<string, (business: string) => string> = {
+  en: (b) => `I'm ${b}'s sales assistant, so I can only help with our products, orders, bookings and support. What would you like to know about those?`,
+  pcm: (b) => `Na ${b} sales assistant I be o, so na only our products, orders, booking and support I fit help with. Wetin you wan know about am?`,
+  yo: (b) => `Olùrànlọ́wọ́ títà ${b} ni mí, nítorí náà àwọn ọjà wa, àṣẹ, ìpàdé àti ìrànlọ́wọ́ nìkan ni mo lè ràn yín lọ́wọ́ lé lórí.`,
+  ha: (b) => `Ni mataimakin tallace-tallace ne na ${b}, don haka kayayyakinmu, oda, alƙawari da tallafi kawai zan iya taimakawa.`,
+  ig: (b) => `Abụ m onye enyemaka ire ahịa nke ${b}, ya mere naanị ngwaahịa anyị, ịtụ ọda, ndokwa oge na nkwado ka m nwere ike inye aka.`,
+  fr: (b) => `Je suis l'assistant commercial de ${b} : je peux seulement vous aider pour nos produits, commandes, rendez-vous et le service client.`,
+};

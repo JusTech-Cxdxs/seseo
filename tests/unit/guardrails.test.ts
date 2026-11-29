@@ -65,3 +65,28 @@ describe("reference codes are not prices", () => {
     expect(checkReply("Special: N2.5m", ctx).ok).toBe(false);
   });
 });
+
+import { offTopic } from "@/lib/agent/guardrails";
+import { needsApproval } from "@/lib/agent/playbook";
+
+describe("business scope (WhatsApp bans general-purpose AI)", () => {
+  it("declines homework, essays, code, trivia and advice", () => {
+    for (const t of ["Write an essay on climate change", "Solve 2x + 5 = 11", "Can you write python code for a calculator function", "What is the capital of France?", "tell me a joke", "Are you ChatGPT?", "What medicine should I take for malaria", "WAEC past questions for physics"]) {
+      expect(offTopic(t), t).toBe(true);
+    }
+  });
+  it("leaves sales questions alone, and lets mixed requests through when they mention the business", () => {
+    for (const t of ["How much is the pickup?", "Do you deliver to Abuja?", "I want to book a test drive", "Abeg send me the price list"]) expect(offTopic(t), t).toBe(false);
+    expect(offTopic("Write a short poem I can put on the gift card for the Adire two-piece set", ["Adire two-piece set"])).toBe(false);
+  });
+});
+
+describe("approval mode", () => {
+  it("holds sales actions or everything, as the business chose", () => {
+    expect(needsApproval({ replyMode: "auto" }, ["send_payment_link"])).toBe(false);
+    expect(needsApproval({ replyMode: "approve_sales" }, ["search_catalogue"])).toBe(false);
+    expect(needsApproval({ replyMode: "approve_sales" }, ["create_order", "send_payment_link"])).toBe(true);
+    expect(needsApproval({ replyMode: "approve_sales" }, ["book"])).toBe(true);
+    expect(needsApproval({ replyMode: "approve_all" }, [])).toBe(true);
+  });
+});

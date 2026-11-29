@@ -82,6 +82,8 @@ export async function savePlaybook(_: FormState, form: FormData): Promise<FormSt
       },
       nudgeAfterHours: num(form, "nudgeAfterHours", 20),
       commentStyle: str(form, "commentStyle") || "reply_and_dm",
+      replyMode: str(form, "replyMode") || "auto",
+      escalateAfterMinutes: num(form, "escalateAfterMinutes", 30),
       businessHours: str(form, "businessHours", 200),
       address: str(form, "address", 300),
       website: str(form, "website", 200),

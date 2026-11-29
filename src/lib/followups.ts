@@ -63,7 +63,7 @@ export async function runFollowUp(id: string) {
   await sendMessage(
     conversationId,
     { text: check.text, template: templateName ? { name: templateName, language: "en", params: [contact.name?.split(" ")[0] ?? "there", check.text.slice(0, 900)] } : undefined },
-    { author: "ai", meta: { followUp: f.kind } },
+    { author: "ai", meta: { followUp: f.kind }, draft: readPlaybook(biz.playbook).replyMode === "approve_all" },
   );
   return finish(id, "sent", null);
 }

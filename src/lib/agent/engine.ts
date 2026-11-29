@@ -2,11 +2,12 @@ import { and, eq, gt, sql } from "drizzle-orm";
 import { db, schema } from "@/db";
 import { chat, llmAvailable, textOf, type ContentBlock, type LlmMessage } from "@/lib/ai/llm";
 import { adapter } from "@/lib/channels";
-import { bumpUsage, handoff, sendMessage } from "@/lib/conversations";
+import { bumpUsage, handoff, sendMessage, voidDraft } from "@/lib/conversations";
 import { env } from "@/lib/env";
 import { redact } from "@/lib/redact";
 import { loadContext } from "./context";
-import { checkReply, containsSecrets, looksLikeInjection, MAX_LENGTH, needsHuman, SECRETS_WARNING } from "./guardrails";
+import { checkReply, containsSecrets, looksLikeInjection, MAX_LENGTH, needsHuman, offTopic, SCOPE_REPLY, SECRETS_WARNING } from "./guardrails";
+import { needsApproval } from "./playbook";
 import { detectLanguage } from "./language";
 import { handoffText, offlineReply, type Draft } from "./offline";
 import { systemPrompt } from "./prompt";
@@ -23,8 +24,8 @@ export async function runAgent(conversationId: string, opts: { commentId?: strin
   if (!business.agentEnabled) return { skipped: "agent switched off for this business" };
   if (conv.mode === "human") return { skipped: "a person is handling this chat" };
 
-  // The customer messages since our last reply.
-  const lastOut = [...ctx.history].reverse().findIndex((m) => m.direction === "out");
+  // The customer messages since our last reply (drafts nobody approved don't count as replies).
+  const lastOut = [...ctx.history].reverse().findIndex((m) => m.direction === "out" && m.status !== "draft" && m.status !== "discarded");
   const pending = (lastOut === -1 ? ctx.history : ctx.history.slice(ctx.history.length - lastOut)).filter((m) => m.direction === "in");
   if (!pending.length) return { skipped: "nothing new" };
   const text = pending.map((m) => m.body).join("\n").trim();
@@ -44,6 +45,19 @@ export async function runAgent(conversationId: string, opts: { commentId?: strin
     await handoff(conversationId, human.reason, human.priority);
     if (conv.kind !== "comment") await sendMessage(conversationId, { text: handoffText(lang) }, { author: "ai", meta: { guard: "handoff", reason: human.reason } });
     return { handedOff: human.reason };
+  }
+
+  // A newer customer message makes an older unapproved draft stale.
+  const stale = await db.execute<{ id: string }>(sql`update messages set status = 'discarded', meta = meta || '{"stale":true}'::jsonb where conversation_id = ${conversationId} and status = 'draft' returning id`);
+  for (const r of stale.rows) await voidDraft(r.id);
+
+  // WhatsApp allows business-scoped assistants only: decline general-purpose requests without the model.
+  const businessWords = [ctx.business.name, ...ctx.products.flatMap((p) => [p.name, p.category ?? ""]), ...ctx.knowledge.map((k) => k.title)];
+  if (!buttonId && offTopic(text, businessWords)) {
+    const reply = (SCOPE_REPLY[lang] ?? SCOPE_REPLY.en)(ctx.business.name);
+    await sendMessage(conversationId, { text: reply }, { author: "ai", meta: { guard: "out_of_scope" } });
+    await db.update(schema.conversations).set({ status: "waiting_customer" }).where(eq(schema.conversations.id, conversationId));
+    return { declined: "out of scope" };
   }
 
   let draft: Draft;
@@ -83,11 +97,25 @@ export async function runAgent(conversationId: string, opts: { commentId?: strin
     return { blocked: check.reason };
   }
 
-  const meta = { model, tools: draft.tools, latencyMs: Date.now() - started, lang, notes };
+  // What this reply created, so a discarded draft can be undone (lib/conversations.ts voidDraft).
+  const created: { orders: string[]; bookings: string[]; payments: string[] } = { orders: [], bookings: [], payments: [] };
+  draft.tools.forEach((t, i) => {
+    const d = (draft.outcomes[i]?.data ?? {}) as { reference?: string; link?: string };
+    if (!draft.outcomes[i]?.ok) return;
+    if (t.name === "create_order" && d.reference) created.orders.push(d.reference);
+    if (t.name === "book" && d.reference) created.bookings.push(d.reference);
+    if (t.name === "send_payment_link" && d.link) created.payments.push(d.link);
+  });
+  const meta = { model, tools: draft.tools, latencyMs: Date.now() - started, lang, notes, created };
+  const approval = needsApproval(ctx.playbook, draft.tools.filter((t) => t.ok).map((t) => t.name));
   if (conv.kind === "comment" && opts.commentId) {
-    await replyToComment(conversationId, channel.kind, opts.commentId, check.text, ctx.playbook.commentStyle, meta);
+    await replyToComment(conversationId, channel.kind, opts.commentId, check.text, ctx.playbook.commentStyle, meta, approval);
   } else if (!draft.handedOff || check.text) {
-    await sendMessage(conversationId, { ...draft.message, text: check.text }, { author: "ai", meta });
+    await sendMessage(conversationId, { ...draft.message, text: check.text }, { author: "ai", meta: { ...meta, ...(approval ? { awaitingApproval: true } : {}) }, draft: approval });
+  }
+  if (approval) {
+    await bumpUsage(business.id, "aiReplies");
+    return { drafted: true, model, tools: draft.tools.map((t) => t.name) };
   }
   await bumpUsage(business.id, "aiReplies");
   await db.update(schema.conversations).set({ status: draft.handedOff ? "needs_human" : "waiting_customer" }).where(and(eq(schema.conversations.id, conversationId), eq(schema.conversations.mode, "ai")));
@@ -111,15 +139,15 @@ function allowedLinkHosts(website: string, outcomes: ToolOutcome[]) {
 }
 
 /** Comments: a short public reply, and the real answer in a private message (where the platform allows). */
-async function replyToComment(conversationId: string, kind: string, commentId: string, text: string, style: string, meta: Record<string, unknown>) {
+async function replyToComment(conversationId: string, kind: string, commentId: string, text: string, style: string, meta: Record<string, unknown>, draft = false) {
   if (style === "off") return;
   const a = adapter(kind);
   if (style !== "dm_only") {
     const pub = style === "reply_only" ? text : "Thank you! We've sent you a message with the details 📩";
-    await sendMessage(conversationId, { text: pub }, { author: "ai", meta, commentId });
+    await sendMessage(conversationId, { text: pub }, { author: "ai", meta, commentId, draft });
   }
   if (style !== "reply_only" && a.privateReply) {
-    await sendMessage(conversationId, { text }, { author: "ai", meta, commentId, privateReply: true });
+    await sendMessage(conversationId, { text }, { author: "ai", meta, commentId, privateReply: true, draft });
   }
 }
 

@@ -6,7 +6,7 @@ import { buildBrief, businessesDueForBrief } from "@/lib/brief";
 import { parseMeta } from "@/lib/channels/meta";
 import { parseEmail, parseTelegram, parseTikTok } from "@/lib/channels/others";
 import type { InboundEvent } from "@/lib/channels/types";
-import { deliver, enrichContact, handleInbound } from "@/lib/conversations";
+import { deliver, enrichContact, escalateWaiting, handleInbound } from "@/lib/conversations";
 import { dueFollowUps, planBirthdays, runFollowUp } from "@/lib/followups";
 import { notifyOwner } from "@/lib/notify";
 import { publishPost } from "@/lib/posts";
@@ -82,5 +82,6 @@ export async function sweep() {
     await enqueue("brief.build", { businessId: id }, { businessId: id, dedupeKey: `brief:${id}:${new Date().toISOString().slice(0, 13)}` });
     await planBirthdays(id);
   }
+  await escalateWaiting();
   if (Math.random() < 0.02) await prune();
 }

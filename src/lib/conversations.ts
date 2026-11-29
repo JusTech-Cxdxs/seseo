@@ -263,7 +263,7 @@ export async function bumpUsage(businessId: string, field: "inbound" | "outbound
 export async function sendMessage(
   conversationId: string,
   msg: OutboundMessage,
-  by: { author: "ai" | "human" | "system"; userId?: string; meta?: Record<string, unknown>; commentId?: string; privateReply?: boolean },
+  by: { author: "ai" | "human" | "system"; userId?: string; meta?: Record<string, unknown>; commentId?: string; privateReply?: boolean; draft?: boolean },
 ) {
   const [conv] = await db.select().from(schema.conversations).where(eq(schema.conversations.id, conversationId));
   if (!conv) throw new Error("Conversation not found");
@@ -278,10 +278,14 @@ export async function sendMessage(
       authorUserId: by.userId ?? null,
       body: msg.text,
       attachments: msg.attachments ?? [],
-      status: "queued",
+      status: by.draft ? "draft" : "queued",
       meta: { ...(by.meta ?? {}), ...(msg.buttons ? { buttons: msg.buttons } : {}), ...(msg.template ? { template: msg.template } : {}), ...(by.commentId ? { commentId: by.commentId, privateReply: !!by.privateReply } : {}) },
     })
     .returning();
+  if (by.draft) {
+    await db.update(schema.conversations).set({ status: "awaiting_approval" }).where(eq(schema.conversations.id, conversationId));
+    return stored;
+  }
   await db
     .update(schema.conversations)
     .set({ lastMessageAt: new Date(), lastPreview: msg.text.slice(0, 140), unread: 0, ...(by.author === "human" ? { mode: conv.mode } : {}) })
@@ -355,7 +359,7 @@ export async function setMode(conversationId: string, mode: "ai" | "human", user
 export async function handoff(conversationId: string, reason: string, priority = 1) {
   const [conv] = await db
     .update(schema.conversations)
-    .set({ mode: "human", status: "needs_human", handoffReason: reason, priority })
+    .set({ mode: "human", status: "needs_human", handoffReason: reason, priority, handoffAt: new Date(), escalatedAt: null })
     .where(eq(schema.conversations.id, conversationId))
     .returning();
   if (conv) await emit(conv.businessId, "conversation.handoff", { conversationId, contactId: conv.contactId, reason, priority });
@@ -392,4 +396,92 @@ export async function markRead(conversationId: string, businessId: string) {
     const { markWhatsAppRead } = await import("@/lib/channels/meta");
     await markWhatsAppRead(contextOf(ch), last.externalId).catch(() => {});
   }
+}
+
+/** A person approves the agent's draft (optionally after editing it): it goes out now. */
+export async function approveDraft(messageId: string, businessId: string, userId: string, editedText?: string) {
+  const [m] = await db.select().from(schema.messages).where(and(eq(schema.messages.id, messageId), eq(schema.messages.businessId, businessId), eq(schema.messages.status, "draft")));
+  if (!m) return null;
+  const text = editedText?.trim() || m.body;
+  const edited = text !== m.body;
+  await db
+    .update(schema.messages)
+    .set({ status: "queued", body: text, meta: { ...(m.meta as object), approvedBy: userId, ...(edited ? { editedBy: userId, original: m.body } : {}) } })
+    .where(eq(schema.messages.id, m.id));
+  await db.update(schema.conversations).set({ status: "waiting_customer", lastMessageAt: new Date(), lastPreview: text.slice(0, 140), unread: 0 }).where(eq(schema.conversations.id, m.conversationId));
+  await enqueue("message.send", { messageId: m.id }, { businessId, lockKey: `send:${m.conversationId}`, maxAttempts: 6 });
+  if (edited) {
+    // The correction becomes a suggested answer the agent can learn from, once a person approves it.
+    const [q] = await db
+      .select({ body: schema.messages.body })
+      .from(schema.messages)
+      .where(and(eq(schema.messages.conversationId, m.conversationId), eq(schema.messages.direction, "in")))
+      .orderBy(desc(schema.messages.createdAt))
+      .limit(1);
+    await db.insert(schema.knowledge).values({ businessId, title: (q?.body ?? "Corrected answer").slice(0, 120), body: text, origin: "learned", approved: false, tags: ["correction"] });
+  }
+  return { ...m, body: text, edited };
+}
+
+export async function discardDraft(messageId: string, businessId: string, userId: string) {
+  const [m] = await db
+    .update(schema.messages)
+    .set({ status: "discarded", meta: sql`${schema.messages.meta} || ${JSON.stringify({ discardedBy: userId })}::jsonb` })
+    .where(and(eq(schema.messages.id, messageId), eq(schema.messages.businessId, businessId), eq(schema.messages.status, "draft")))
+    .returning();
+  if (m) {
+    await voidDraft(m.id);
+    await db.update(schema.conversations).set({ status: "open" }).where(eq(schema.conversations.id, m.conversationId));
+  }
+  return m ?? null;
+}
+
+/**
+ * Undoes what an unsent draft set up: the customer never saw the payment link or the booking, so no
+ * reminder may go out and the slot is freed. Orders stay (a person may still want them) but lose their
+ * pending payment links.
+ */
+export async function voidDraft(messageId: string) {
+  const [m] = await db.select().from(schema.messages).where(eq(schema.messages.id, messageId));
+  const created = ((m?.meta ?? {}) as { created?: { orders?: string[]; bookings?: string[]; payments?: string[] } }).created;
+  if (!m || !created) return;
+  for (const link of created.payments ?? []) {
+    const rows = await db
+      .update(schema.payments)
+      .set({ status: "expired" })
+      .where(and(eq(schema.payments.businessId, m.businessId), eq(schema.payments.linkUrl, link), eq(schema.payments.status, "link_sent")))
+      .returning({ orderId: schema.payments.orderId });
+    for (const r of rows) {
+      if (r.orderId) await db.execute(sql`update follow_ups set status = 'cancelled', result = 'draft discarded' where related_id = ${r.orderId} and kind = 'payment_reminder' and status = 'pending'`);
+    }
+  }
+  for (const ref of created.bookings ?? []) {
+    const rows = await db
+      .update(schema.bookings)
+      .set({ status: "cancelled", notes: "Draft reply was not sent" })
+      .where(and(eq(schema.bookings.businessId, m.businessId), eq(schema.bookings.reference, ref)))
+      .returning({ id: schema.bookings.id });
+    for (const r of rows) await db.execute(sql`update follow_ups set status = 'cancelled', result = 'draft discarded' where related_id = ${r.id} and status = 'pending'`);
+  }
+}
+
+/** Chats that have waited too long for a person: the owner is told once per hand-over. */
+export async function escalateWaiting(now = new Date()) {
+  const rows = await db.execute<{ id: string; business_id: string; reason: string | null; name: string | null; minutes: number; playbook: Record<string, unknown> }>(sql`
+    select c.id, c.business_id, c.handoff_reason as reason, ct.name, extract(epoch from (${now}::timestamptz - c.handoff_at))::int / 60 as minutes, b.playbook
+    from conversations c join businesses b on b.id = c.business_id join contacts ct on ct.id = c.contact_id
+    where c.status = 'needs_human' and c.handoff_at is not null and c.escalated_at is null
+      and not exists (select 1 from messages m where m.conversation_id = c.id and m.author = 'human' and m.created_at > c.handoff_at)
+    limit 200`);
+  const due = rows.rows.filter((r) => {
+    const limit = Number((r.playbook as { escalateAfterMinutes?: number }).escalateAfterMinutes ?? 30);
+    return limit > 0 && Number(r.minutes) >= limit;
+  });
+  for (const r of due) {
+    await db.update(schema.conversations).set({ escalatedAt: now }).where(eq(schema.conversations.id, r.id));
+    const { notifyOwner } = await import("@/lib/notify");
+    const { env } = await import("@/lib/env");
+    await notifyOwner(r.business_id, "A customer is waiting for a person", `🙋 ${r.name ?? "A customer"} has waited ${r.minutes} minutes for a person${r.reason ? ` (${r.reason})` : ""}.\nOpen the chat: ${env.appUrl}/app/c/${r.id}`);
+  }
+  return due.length;
 }

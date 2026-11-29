@@ -6,6 +6,7 @@ import { ChannelBadge, timeAgo } from "@/components/ui";
 const FILTERS = [
   { key: "all", label: "All" },
   { key: "needs_human", label: "Needs you" },
+  { key: "approve", label: "To approve" },
   { key: "mine", label: "Mine" },
   { key: "ai", label: "Agent handling" },
   { key: "human", label: "With a person" },
@@ -17,6 +18,7 @@ export async function InboxList({ businessId, userId, activeId, filter = "all", 
   const c = schema.conversations;
   const where: SQL[] = [eq(c.businessId, businessId)];
   if (filter === "needs_human") where.push(eq(c.status, "needs_human"));
+  else if (filter === "approve") where.push(eq(c.status, "awaiting_approval"));
   else if (filter === "mine" && userId) where.push(and(eq(c.assigneeId, userId), sql`${c.status} <> 'closed'`)!);
   else if (filter === "ai") where.push(and(eq(c.mode, "ai"), sql`${c.status} <> 'closed'`)!);
   else if (filter === "human") where.push(and(eq(c.mode, "human"), sql`${c.status} <> 'closed'`)!);
@@ -71,6 +73,7 @@ export async function InboxList({ businessId, userId, activeId, filter = "all", 
                 <p className="truncate text-sm text-ink-2">{r.c.lastPreview}</p>
                 <div className="mt-1 flex gap-1">
                   {r.c.status === "needs_human" ? <span className="chip bg-warn-soft text-warn">needs you</span> : null}
+                  {r.c.status === "awaiting_approval" ? <span className="chip bg-ai-soft text-ai">to approve</span> : null}
                   {r.c.mode === "ai" ? <span className="chip bg-ai-soft text-ai">agent</span> : <span className="chip bg-panel-2 text-ink-2">person</span>}
                   {r.c.kind === "comment" ? <span className="chip bg-panel-2 text-ink-2">comment</span> : null}
                   {r.c.unread ? <span className="chip bg-brand text-white">{r.c.unread}</span> : null}

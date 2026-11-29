@@ -5,7 +5,7 @@ import { revalidatePath } from "next/cache";
 import { db, schema } from "@/db";
 import { authorize } from "@/lib/auth";
 import { audit } from "@/lib/audit";
-import { sendMessage, setMode } from "@/lib/conversations";
+import { approveDraft, discardDraft, sendMessage, setMode } from "@/lib/conversations";
 import { enqueue } from "@/lib/queue";
 import type { FormState } from "./auth";
 
@@ -104,3 +104,23 @@ export async function assign(form: FormData) {
   revalidatePath(`/app/c/${conv.id}`);
 }
 
+
+/** Approve the agent's draft as written, or after editing it. */
+export async function approveDraftAction(form: FormData) {
+  const ws = await authorize("inbox.reply");
+  const text = String(form.get("text") ?? "").slice(0, 4000);
+  const m = await approveDraft(String(form.get("messageId")), ws.business.id, ws.user.id, text || undefined);
+  if (m) {
+    await audit({ businessId: ws.business.id, actor: ws.user.id, action: m.edited ? "draft.edit_and_send" : "draft.approve", target: m.id });
+    revalidatePath(`/app/c/${m.conversationId}`);
+  }
+}
+
+export async function discardDraftAction(form: FormData) {
+  const ws = await authorize("inbox.reply");
+  const m = await discardDraft(String(form.get("messageId")), ws.business.id, ws.user.id);
+  if (m) {
+    await audit({ businessId: ws.business.id, actor: ws.user.id, action: "draft.discard", target: m.id });
+    revalidatePath(`/app/c/${m.conversationId}`);
+  }
+}

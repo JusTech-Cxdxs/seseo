@@ -24,3 +24,12 @@ Later: ads, LinkedIn.
 - Added: **photos, voice notes, video, documents** viewable in the thread through a private media route (WhatsApp media is fetched with the business's token; files are sandboxed).
 - Added: **template sender** when WhatsApp's 24-hour window is closed; **assign to a teammate** and a **Mine** filter; **blue ticks** when a person opens a WhatsApp chat.
 - Tests: `tests/unit/whatsapp-costs.test.ts`, `tests/integration/inbox.test.ts`.
+
+### 2. AI replies, hand-over and approval mode: done
+- **Approval mode** per business: `auto`, `approve_sales` (orders, payment links, bank details, bookings wait for a person) or `approve_all`. Drafts appear in the thread with Approve & send / edit / Discard, and under a "To approve" inbox filter with a badge.
+- Discarding (or a newer customer message replacing) a draft **undoes what it set up**: the payment link expires, its reminders are cancelled, a booked slot is freed.
+- Edited drafts become **suggested answers** the agent learns from after approval.
+- **Business scope guard** (WhatsApp's ban on general-purpose AI): homework, essays, code, trivia, advice etc. get a polite refusal in the customer's language without calling the model; the system prompt also restricts scope.
+- **Escalation**: the owner is told once (WhatsApp + email) when a handed-over customer waits longer than the business's limit.
+- Follow-ups also become drafts in approve_all mode.
+- Tests: `tests/integration/approval.test.ts`, scope/approval unit tests.

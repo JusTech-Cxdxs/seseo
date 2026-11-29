@@ -16,7 +16,8 @@ export async function createBusiness(input: { accountId: string; name: string; i
       break;
     }
   }
-  const playbook = playbookSchema.parse({ rules: pack.rules });
+  // New businesses start with a person approving every sale (DECISIONS.md #5); switch to "auto" after the pilot.
+  const playbook = playbookSchema.parse({ rules: pack.rules, replyMode: "approve_sales" });
   const [business] = await db
     .insert(schema.businesses)
     .values({ accountId: input.accountId, name: input.name, slug, industry: input.industry in INDUSTRY_PACKS ? input.industry : "retail", playbook, timezone: input.timezone ?? "Africa/Lagos", currency: input.currency ?? "NGN" })

@@ -235,6 +235,9 @@ export const conversations = pgTable(
     mode: text("mode").notNull().default("ai"),
     assigneeId: text("assignee_id"),
     handoffReason: text("handoff_reason"),
+    /** When the chat was handed to a person, and when the owner was told it is still waiting. */
+    handoffAt: timestamp("handoff_at", { withTimezone: true }),
+    escalatedAt: timestamp("escalated_at", { withTimezone: true }),
     priority: integer("priority").notNull().default(0),
     /** Platform window: WhatsApp/Instagram/Messenger only allow free-form replies within 24h of the customer's last message. */
     lastInboundAt: timestamp("last_inbound_at", { withTimezone: true }),

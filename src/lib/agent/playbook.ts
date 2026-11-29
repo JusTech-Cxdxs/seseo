@@ -31,7 +31,25 @@ export const playbookSchema = z.object({
   website: z.string().max(200).default(""),
   signature: z.string().max(80).default(""),
   birthdayGreetings: z.boolean().default(true),
+  /**
+   * auto: the agent's replies go out at once.
+   * approve_sales: replies that create an order, send a payment link, give a discount or book a slot wait
+   *   for a person to approve them; everything else goes out at once.
+   * approve_all: every reply waits for a person (good for the first weeks of a new client).
+   */
+  replyMode: z.enum(["auto", "approve_sales", "approve_all"]).default("auto"),
+  /** Tell the owner by WhatsApp/email when a chat has waited this many minutes for a person (0 = never). */
+  escalateAfterMinutes: z.number().int().min(0).max(1440).default(30),
 });
+
+export const SALES_TOOLS = new Set(["create_order", "send_payment_link", "bank_transfer_details", "book"]);
+
+/** Does this reply need a person's approval before it goes out? */
+export function needsApproval(pb: { replyMode: string }, toolsUsed: string[]) {
+  if (pb.replyMode === "approve_all") return true;
+  if (pb.replyMode === "approve_sales") return toolsUsed.some((t) => SALES_TOOLS.has(t));
+  return false;
+}
 
 export type Playbook = z.infer<typeof playbookSchema>;
 

@@ -5,7 +5,7 @@ import { db, schema } from "@/db";
 import { AutoRefresh } from "@/components/AutoRefresh";
 import { ActionForm, Submit } from "@/components/forms";
 import { ChannelBadge, Money, Status, timeAgo } from "@/components/ui";
-import { addNote, assign, closeConversation, handBack, reply, sendTemplate, takeOver } from "@/lib/actions/inbox";
+import { addNote, approveDraftAction, assign, closeConversation, discardDraftAction, handBack, reply, sendTemplate, takeOver } from "@/lib/actions/inbox";
 import { markRead } from "@/lib/conversations";
 import { requireWorkspace } from "@/lib/auth";
 import { adapter, inWindow } from "@/lib/channels";
@@ -112,8 +112,26 @@ export default async function ConversationPage({ params, searchParams }: { param
         ) : null}
 
         <ol className="min-h-0 flex-1 space-y-3 overflow-y-auto p-4" data-testid="thread">
-          {messages.map((m) => {
+          {messages.filter((m) => m.status !== "discarded").map((m) => {
             const mine = m.direction === "out";
+            if (m.status === "draft") {
+              return (
+                <li key={m.id} className="flex justify-end" data-testid="draft">
+                  <div className="w-full max-w-[85%] rounded-2xl border-2 border-dashed border-ai bg-ai-soft p-3 text-sm">
+                    <p className="mb-2 text-[11px] font-semibold text-ai">🤖 Draft waiting for your approval · {timeAgo(m.createdAt)}</p>
+                    <form action={approveDraftAction} className="space-y-2">
+                      <input type="hidden" name="messageId" value={m.id} />
+                      <label htmlFor={`d-${m.id}`} className="sr-only">Draft reply</label>
+                      <textarea id={`d-${m.id}`} name="text" defaultValue={m.body} rows={Math.min(8, Math.max(2, Math.ceil(m.body.length / 60)))} className="input bg-panel" />
+                      <div className="flex flex-wrap gap-2">
+                        <button className="btn-primary" data-testid="approve-draft">Approve &amp; send</button>
+                        <button formAction={discardDraftAction} className="btn-ghost" data-testid="discard-draft">Discard</button>
+                      </div>
+                    </form>
+                  </div>
+                </li>
+              );
+            }
             const meta = m.meta as { tools?: Array<{ name: string; ok: boolean }>; model?: string; guard?: string; followUp?: string; buttons?: Array<{ title: string }> };
             return (
               <li key={m.id} className={`flex ${mine ? "justify-end" : "justify-start"}`}>

@@ -94,6 +94,21 @@ export default async function AgentPage() {
                   <input id="nudgeAfterHours" name="nudgeAfterHours" type="number" min={0} max={240} className="input" defaultValue={pb.nudgeAfterHours} />
                 </div>
               </div>
+              <div className="grid gap-4 sm:grid-cols-2">
+                <div>
+                  <label className="label" htmlFor="replyMode">Before the agent replies</label>
+                  <select id="replyMode" name="replyMode" className="input" defaultValue={pb.replyMode} data-testid="reply-mode">
+                    <option value="auto">Send at once</option>
+                    <option value="approve_sales">A person approves orders, payment links and bookings</option>
+                    <option value="approve_all">A person approves every reply</option>
+                  </select>
+                  <p className="mt-1 text-xs text-ink-3">Approving everything is a good start for the first weeks; drafts wait in the inbox under &ldquo;To approve&rdquo;.</p>
+                </div>
+                <div>
+                  <label className="label" htmlFor="escalateAfterMinutes">Tell me when a customer waits for a person (minutes)</label>
+                  <input id="escalateAfterMinutes" name="escalateAfterMinutes" type="number" min={0} max={1440} className="input" defaultValue={pb.escalateAfterMinutes} />
+                </div>
+              </div>
               <div>
                 <label className="label" htmlFor="handoffKeywords">Words that call a person (comma separated)</label>
                 <input id="handoffKeywords" name="handoffKeywords" className="input" defaultValue={pb.handoffKeywords.join(", ")} placeholder="manager, refund, complaint, fleet" />
