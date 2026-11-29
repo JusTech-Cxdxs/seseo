@@ -264,12 +264,44 @@ export async function transferProof(input: { businessId: string; orderReference:
 export async function confirmFromProvider(provider: "paystack" | "flutterwave", reference: string) {
   const [p] = await db.select().from(schema.payments).where(eq(schema.payments.reference, reference));
   if (!p) return { ignored: "unknown reference" };
+  if (p.provider !== provider) return { ignored: `reference belongs to ${p.provider}` };
+  if (p.status === "paid") return { already: true };
   const [biz] = await db.select().from(schema.businesses).where(eq(schema.businesses.id, p.businessId));
   const v = await verify(provider, businessKeys(biz), reference);
   if (!v.paid) return { ignored: "provider says not paid" };
+  if (v.currency.toUpperCase() !== p.currency.toUpperCase()) {
+    await db.update(schema.payments).set({ status: "pending_review", providerData: v.raw }).where(eq(schema.payments.id, p.id));
+    return { ignored: `paid in ${v.currency}, expected ${p.currency}; sent for review` };
+  }
   if (v.amount < p.amount) {
     await db.update(schema.payments).set({ status: "pending_review", providerData: v.raw }).where(eq(schema.payments.id, p.id));
     return { ignored: "amount lower than expected; sent for review" };
   }
   return markPaid(reference, { confirmedBy: provider, providerData: v.raw, amount: v.amount });
+}
+
+/**
+ * A customer sends a picture or PDF while an order is waiting for payment: almost always a transfer receipt.
+ * It is filed for a person to check against the bank statement (fake alerts and edited receipts are common),
+ * the customer is told it is being checked, and the owner is alerted. The agent never confirms it.
+ */
+export async function receiptFromMessage(input: { businessId: string; contactId: string; messageId: string; text: string; attachments: Array<{ type: string }> }) {
+  const file = input.attachments.findIndex((a) => a.type === "image" || a.type === "document");
+  if (file < 0) return null;
+  if (input.text && !/\b(paid|pay|transfer(red)?|sent|receipt|alert|done|credited|proof|evidence|don pay|i don send|teller)\b/i.test(input.text)) return null;
+  const [order] = await db
+    .select()
+    .from(schema.orders)
+    .where(and(eq(schema.orders.businessId, input.businessId), eq(schema.orders.contactId, input.contactId), inArray(schema.orders.status, ["pending", "part_paid"])))
+    .orderBy(sql`${schema.orders.createdAt} desc`)
+    .limit(1);
+  if (!order) return null;
+  const [dupe] = await db
+    .select({ id: schema.payments.id })
+    .from(schema.payments)
+    .where(and(eq(schema.payments.businessId, input.businessId), sql`${schema.payments.providerData}->>'messageId' = ${input.messageId}`));
+  if (dupe) return null;
+  const p = await transferProof({ businessId: input.businessId, orderReference: order.reference, proofUrl: `/app/media/${input.messageId}?i=${file}` });
+  await db.update(schema.payments).set({ providerData: { messageId: input.messageId } }).where(eq(schema.payments.id, p.id));
+  return { payment: p, order };
 }

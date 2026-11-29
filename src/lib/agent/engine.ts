@@ -12,6 +12,16 @@ import { detectLanguage } from "./language";
 import { handoffText, offlineReply, type Draft } from "./offline";
 import { systemPrompt } from "./prompt";
 import { runTool, TOOL_DEFS, type ToolOutcome } from "./tools";
+import { receiptFromMessage } from "@/lib/sales";
+
+const RECEIPT_TEXT: Record<string, (ref: string) => string> = {
+  en: (r) => `Thank you! We've received your receipt for order ${r}. Our team will confirm the transfer with the bank and let you know shortly.`,
+  pcm: (r) => `Thank you! We don collect your receipt for order ${r}. Our team go confirm am with bank and tell you soon.`,
+  yo: (r) => `Ẹ ṣé! A ti gba ìwé ẹ̀rí ìsanwó yín fún àṣẹ ${r}. Àwọn òṣìṣẹ́ wa yóò jẹ́rìí rẹ̀ pẹ̀lú báńkì láìpẹ́.`,
+  ha: (r) => `Na gode! Mun karɓi shaidar biyan ku na oda ${r}. Ma'aikatanmu za su tabbatar da banki nan ba da jimawa ba.`,
+  ig: (r) => `Daalụ! Anyị natara akwụkwọ ịkwụ ụgwọ gị maka ọda ${r}. Ndị ọrụ anyị ga-akwado ya na ụlọ akụ n'oge na-adịghị anya.`,
+  fr: (r) => `Merci ! Nous avons bien reçu votre reçu pour la commande ${r}. Notre équipe vérifie le virement auprès de la banque.`,
+};
 
 /**
  * One agent turn for one conversation: read the new customer messages, decide, act through tools, check
@@ -39,6 +49,22 @@ export async function runAgent(conversationId: string, opts: { commentId?: strin
     notes.push("secrets warning");
   }
   if (looksLikeInjection(text)) notes.push("possible prompt injection");
+
+  // A transfer receipt for an unpaid order: file it for a person to check, tell the customer, stop here.
+  const last = pending.at(-1)!;
+  const receipt = await receiptFromMessage({ businessId: business.id, contactId: ctx.contact.id, messageId: last.id, text: last.body, attachments: last.attachments });
+  if (receipt) {
+    const { formatMoney } = await import("@/lib/money");
+    await sendMessage(
+      conversationId,
+      { text: RECEIPT_TEXT[lang]?.(receipt.order.reference) ?? RECEIPT_TEXT.en(receipt.order.reference) },
+      { author: "ai", meta: { guard: "transfer_receipt", paymentReference: receipt.payment.reference } },
+    );
+    const { notifyOwner } = await import("@/lib/notify");
+    await notifyOwner(business.id, "Transfer to confirm", `🏦 ${ctx.contact.name ?? "A customer"} sent a transfer receipt for order ${receipt.order.reference} (${formatMoney(receipt.payment.amount, receipt.order.currency)}). Check your bank, then confirm it under Orders & payments → Transfers to confirm.`);
+    await db.update(schema.conversations).set({ status: "waiting_customer" }).where(eq(schema.conversations.id, conversationId));
+    return { receipt: receipt.payment.reference };
+  }
 
   const human = needsHuman(text, ctx.playbook.handoffKeywords);
   if (human && !buttonId) {

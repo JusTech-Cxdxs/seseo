@@ -33,3 +33,10 @@ Later: ads, LinkedIn.
 - **Escalation**: the owner is told once (WhatsApp + email) when a handed-over customer waits longer than the business's limit.
 - Follow-ups also become drafts in approve_all mode.
 - Tests: `tests/integration/approval.test.ts`, scope/approval unit tests.
+
+### 3. Payment links (Paystack / Flutterwave): done
+- Links with each business's own keys; webhooks verified (Paystack HMAC-SHA512, Flutterwave verif-hash) and then **re-verified with the provider's API**; the amount comes from the provider, never the webhook.
+- New checks: the reference must belong to that provider; **wrong currency** or **short payment** goes to a person (pending review) instead of being marked paid; retried webhooks change nothing.
+- New: **transfer receipts on WhatsApp**: a picture/PDF sent while an order is unpaid is filed under "Transfers to confirm", the customer is told it's being checked (in their language), the owner is alerted. The agent never confirms a transfer.
+- Tests: `tests/integration/payments.test.ts` drives the real webhook routes with Paystack/Flutterwave's APIs simulated.
+- Needs from you: each client's Paystack/Flutterwave keys (entered in Settings, stored encrypted) and the webhook URLs pasted into their dashboards.
