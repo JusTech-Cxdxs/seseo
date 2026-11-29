@@ -3,6 +3,7 @@ import { db, schema } from "@/db";
 import { adapter, contextOf } from "@/lib/channels";
 import { ChannelError } from "@/lib/channels/types";
 import { emit } from "@/lib/events";
+import { enqueue } from "@/lib/queue";
 import { notifyOwner } from "@/lib/notify";
 import { formatLocal } from "@/lib/time";
 
@@ -40,7 +41,8 @@ export async function publishPost(postId: string) {
     }
     try {
       const r = await a.publish!(contextOf(ch), { caption: post.caption, media: post.media });
-      results[ch.id] = { ok: true, externalId: r.externalId, url: r.url };
+      results[ch.id] = { ok: true, externalId: r.externalId, url: r.url, ...(r.pending ? { pending: true, state: "PROCESSING", privacy: r.privacy } : {}) };
+      if (r.pending) await enqueue("post.tiktok", { postId: post.id, channelId: ch.id }, { businessId: post.businessId, runAt: new Date(Date.now() + 20_000) });
     } catch (e) {
       results[ch.id] = { ok: false, error: e instanceof Error ? e.message : String(e) };
       if (e instanceof ChannelError && e.retryable) {
@@ -58,7 +60,8 @@ export async function publishPost(postId: string) {
     );
   }
   const values = Object.values(results);
-  const status = values.every((r) => r.ok) ? (reminders.length === values.length ? "reminder_sent" : "published") : values.some((r) => r.ok) ? "partly_published" : "failed";
+  const stillPending = values.some((r) => r.pending);
+  const status = stillPending ? "publishing" : values.every((r) => r.ok) ? (reminders.length === values.length ? "reminder_sent" : "published") : values.some((r) => r.ok) ? "partly_published" : "failed";
   await db.update(schema.posts).set({ status, results }).where(eq(schema.posts.id, post.id));
   if (status === "published" || status === "partly_published") await emit(post.businessId, "post.published", { postId: post.id, results });
 }

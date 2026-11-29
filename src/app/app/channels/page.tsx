@@ -83,6 +83,8 @@ function ConnectFields({ kind }: { kind: ChannelKind }) {
     case "tiktok":
       return (
         <>
+          <a href="/api/oauth/tiktok/start" className="btn-primary w-full bg-[#111827] hover:bg-black" data-testid="tiktok-oauth">Continue with TikTok</a>
+          <p className="text-xs text-ink-3">Recommended: sign in with TikTok so Seseo can post for you (tokens refresh by themselves). Or enter a TikTok for Business ID and token below for business messages (beta).</p>
           <Field id={f("id")} name="businessId" label="TikTok business ID" required />
           {token}
           <div className="grid gap-3 sm:grid-cols-2">
@@ -188,13 +190,16 @@ function ConnectedRow({ ch }: { ch: Channel }) {
   );
 }
 
-export default async function ChannelsPage() {
+export default async function ChannelsPage({ searchParams }: { searchParams: Promise<{ connected?: string; error?: string }> }) {
+  const sp = await searchParams;
   const ws = await requireWorkspace("channels.manage");
   const channels = await db.select().from(schema.channels).where(eq(schema.channels.businessId, ws.business.id)).orderBy(asc(schema.channels.createdAt));
 
   return (
     <div className="mx-auto max-w-6xl">
       <PageHeader title="Channels" subtitle="Where customers reach you. Connect each account once; the agent answers on all of them from one inbox." />
+      {sp.connected ? <p role="status" className="mb-4 rounded-xl bg-ok-soft px-3 py-2 text-sm text-ok">Connected {sp.connected === "tiktok" ? "TikTok" : sp.connected}. New posts can go there now.</p> : null}
+      {sp.error ? <p role="alert" className="mb-4 rounded-xl bg-bad-soft px-3 py-2 text-sm text-bad">{sp.error.slice(0, 300)}</p> : null}
 
       <section className="card mb-6 space-y-3 p-5" aria-labelledby="hooks-h">
         <h2 id="hooks-h" className="font-bold">Webhook addresses for your developer apps</h2>

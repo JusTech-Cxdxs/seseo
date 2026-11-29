@@ -517,7 +517,7 @@ export const posts = pgTable(
     status: text("status").notNull().default("draft"),
     /** auto = publish through the API; remind = send the owner the caption and media to post by hand. */
     mode: text("mode").notNull().default("auto"),
-    results: jsonb("results").$type<Record<string, { ok: boolean; externalId?: string; url?: string; error?: string }>>().notNull().default({}),
+    results: jsonb("results").$type<Record<string, { ok: boolean; externalId?: string; url?: string; error?: string; pending?: boolean; state?: string; privacy?: string }>>().notNull().default({}),
     /** ai | human */
     createdBy: text("created_by").notNull().default("human"),
     campaign: text("campaign"),

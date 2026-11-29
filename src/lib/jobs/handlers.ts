@@ -4,7 +4,8 @@ import { runAgent } from "@/lib/agent/engine";
 import { sendConversion } from "@/lib/ads";
 import { buildBrief, combinedBrief, dueBriefGroups, type BriefFigures } from "@/lib/brief";
 import { parseMeta } from "@/lib/channels/meta";
-import { parseEmail, parseTelegram, parseTikTok } from "@/lib/channels/others";
+import { parseEmail, parseTelegram } from "@/lib/channels/others";
+import { handlePublishWebhook, parseTikTok } from "@/lib/channels/tiktok";
 import type { InboundEvent } from "@/lib/channels/types";
 import { deliver, enrichContact, escalateWaiting, handleInbound } from "@/lib/conversations";
 import { dueFollowUps, planBirthdays, runFollowUp } from "@/lib/followups";
@@ -21,6 +22,10 @@ export async function runJob(job: ClaimedJob) {
       // Raw webhook stored by the web server; parsed and stored here.
       const [ev] = await db.select().from(schema.webhookEvents).where(eq(schema.webhookEvents.id, String(p.webhookEventId)));
       if (!ev || ev.processed) return;
+      if (ev.source === "tiktok" && (await handlePublishWebhook(ev.body))) {
+        await db.update(schema.webhookEvents).set({ processed: true }).where(eq(schema.webhookEvents.id, ev.id));
+        return;
+      }
       const events = parse(ev.source, ev.body, p);
       for (const e of events) await handleInbound(e);
       await db.update(schema.webhookEvents).set({ processed: true }).where(eq(schema.webhookEvents.id, ev.id));
@@ -59,6 +64,18 @@ export async function runJob(job: ClaimedJob) {
     case "conversion.send":
       await sendConversion(String(p.orderId));
       return;
+    case "post.tiktok": {
+      // Follow a TikTok post until TikTok has published it (about every 30 s, for up to 30 minutes).
+      const { followTikTokPost, applyPublishResult } = await import("@/lib/channels/tiktok");
+      const done = await followTikTokPost(String(p.postId), String(p.channelId));
+      const tries = Number(p.tries ?? 0);
+      if (!done && tries < 60) {
+        await enqueue("post.tiktok", { ...p, tries: tries + 1 }, { businessId: job.businessId, runAt: new Date(Date.now() + 30_000) });
+      } else if (!done) {
+        await applyPublishResult(String(p.postId), String(p.channelId), { ok: false, state: "TIMEOUT", error: "TikTok did not confirm the post within 30 minutes. Check the TikTok app." });
+      }
+      return;
+    }
     case "booking.notify": {
       const { notifyBooking } = await import("@/lib/bookings");
       await notifyBooking(String(p.bookingId), p.event as "created");

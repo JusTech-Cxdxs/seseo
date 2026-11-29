@@ -81,7 +81,7 @@ export type OutboundMessage = {
 export type SendResult = { externalId: string };
 
 export type PublishInput = { caption: string; media: Array<{ url: string; type: "image" | "video" }> };
-export type PublishResult = { externalId: string; url?: string };
+export type PublishResult = { externalId: string; url?: string; pending?: boolean; privacy?: string; username?: string };
 
 export interface ChannelAdapter {
   kind: ChannelKind;

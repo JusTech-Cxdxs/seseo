@@ -68,3 +68,11 @@ Later: ads, LinkedIn.
 - New: **Instagram carousels** (up to 10 pictures/videos) and **video processing**: waits until Meta finishes processing before publishing; a broken file fails clearly, a slow one is retried by the queue. Published posts link to their Instagram permalink.
 - New: **edit** drafts, scheduled and failed posts; **"Posted ✓"** to record a post made by hand after a reminder; **daily posting cap** per account (`DAILY_POST_LIMIT`, default 25); only public https media links accepted.
 - Tests: `tests/integration/posts.test.ts`.
+
+### 8. TikTok: done (posting); messages are beta
+- **"Continue with TikTok"** sign-in (OAuth, signed state bound to the browser); tokens stored encrypted and **refreshed automatically** (TikTok tokens last 24 hours).
+- Posts follow TikTok's required flow: **creator info first**, then post with a privacy level TikTok offers that account (private until the app is audited), respecting the account's duet/stitch/comment settings.
+- **Videos and photo posts** (up to 35 pictures). Publishing is asynchronous: Seseo follows the status every 30 s for up to 30 minutes and also takes TikTok's `post.publish.*` webhooks; finished posts link to the video.
+- Remind mode stays the default until TikTok audits the app (DECISIONS.md #12). DMs/comments via TikTok's Business API are beta (#13).
+- Tests: `tests/integration/tiktok.test.ts`.
+- Needs from you: a TikTok developer app (client key/secret in `TIKTOK_CLIENT_KEY`/`TIKTOK_CLIENT_SECRET`, redirect URI `<APP_URL>/api/oauth/tiktok/callback`) and its audit.

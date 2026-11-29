@@ -24,6 +24,7 @@ export type JobKind =
   | "contact.enrich"
   | "contact.summarize"
   | "booking.notify"
+  | "post.tiktok"
   | "sweep";
 
 export type EnqueueOpts = {
