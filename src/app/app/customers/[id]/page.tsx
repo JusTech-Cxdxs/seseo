@@ -2,9 +2,10 @@ import { and, desc, eq, isNull } from "drizzle-orm";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { db, schema } from "@/db";
+import { possibleDuplicates } from "@/lib/memory";
 import { ActionForm, Submit } from "@/components/forms";
 import { ChannelBadge, Money, PageHeader, Status, timeAgo } from "@/components/ui";
-import { deleteFact, eraseCustomer, planFollowUp, saveFact, saveTags, setConsent, updateCustomer } from "@/lib/actions/crm";
+import { deleteFact, eraseCustomer, mergeCustomer, planFollowUp, refreshSummary, saveFact, saveTags, setConsent, updateCustomer } from "@/lib/actions/crm";
 import { requireWorkspace } from "@/lib/auth";
 import { can } from "@/lib/permissions";
 import { addDays, formatLocal, localDay } from "@/lib/time";
@@ -53,6 +54,7 @@ export default async function CustomerPage({ params }: { params: Promise<{ id: s
     db.select().from(schema.followUps).where(and(eq(schema.followUps.contactId, id), eq(schema.followUps.businessId, biz))).orderBy(desc(schema.followUps.dueAt)).limit(50),
   ]);
 
+  const duplicates = await possibleDuplicates(biz, id);
   const tz = ws.business.timezone;
   const cur = ws.business.currency;
   const edit = can(ws.role, "customers.edit");
@@ -327,6 +329,33 @@ export default async function CustomerPage({ params }: { params: Promise<{ id: s
                 <div className="sm:col-span-2"><Submit className="btn-ghost">Plan follow-up</Submit></div>
               </ActionForm>
             ) : null}
+          </Section>
+
+          <Section title="Same person?" id="dupes-h">
+            <form action={refreshSummary} className="mb-3">
+              <input type="hidden" name="contactId" value={contact.id} />
+              <button className="btn-ghost text-xs" disabled={!edit} data-testid="refresh-summary">↻ Rewrite the summary from their chats</button>
+            </form>
+            {duplicates.length ? (
+              <ul className="space-y-2 text-sm" data-testid="duplicates">
+                {duplicates.map((d) => (
+                  <li key={d.id} className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-panel-2 p-2">
+                    <span>
+                      <a href={`/app/customers/${d.id}`} className="font-semibold text-brand">{d.name ?? "Unnamed"}</a> {d.phone ?? ""} {d.email ?? ""}
+                    </span>
+                    {edit ? (
+                      <form action={mergeCustomer}>
+                        <input type="hidden" name="keepId" value={contact.id} />
+                        <input type="hidden" name="mergeId" value={d.id} />
+                        <button className="btn-ghost px-2 py-1 text-xs" data-testid="merge">Merge into this record</button>
+                      </form>
+                    ) : null}
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="text-sm text-ink-3">No other record with the same phone, email or name.</p>
+            )}
           </Section>
 
           <Section title="Their data (NDPA)" id="ndpa-h">

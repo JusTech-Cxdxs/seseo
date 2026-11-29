@@ -535,3 +535,24 @@ export async function planFollowUp(_: FormState, form: FormData): Promise<FormSt
     return fail(e);
   }
 }
+
+/** Two records for the same person: everything moves to the one being viewed. */
+export async function mergeCustomer(form: FormData) {
+  const ws = await authorize("customers.edit");
+  const keep = String(form.get("keepId"));
+  const other = String(form.get("mergeId"));
+  const { mergeContacts } = await import("@/lib/memory");
+  await mergeContacts(ws.business.id, keep, other);
+  await audit({ businessId: ws.business.id, actor: ws.user.id, action: "customer.merge", target: keep, detail: { merged: other } });
+  revalidatePath(`/app/customers/${keep}`);
+}
+
+export async function refreshSummary(form: FormData) {
+  const ws = await authorize("customers.edit");
+  const id = String(form.get("contactId"));
+  const [c] = await db.select({ id: schema.contacts.id }).from(schema.contacts).where(and(eq(schema.contacts.id, id), eq(schema.contacts.businessId, ws.business.id)));
+  if (!c) return;
+  const { summarizeContact } = await import("@/lib/memory");
+  await summarizeContact(id);
+  revalidatePath(`/app/customers/${id}`);
+}

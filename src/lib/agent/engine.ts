@@ -4,6 +4,7 @@ import { chat, llmAvailable, textOf, type ContentBlock, type LlmMessage } from "
 import { adapter } from "@/lib/channels";
 import { bumpUsage, handoff, sendMessage, voidDraft } from "@/lib/conversations";
 import { env } from "@/lib/env";
+import { enqueue } from "@/lib/queue";
 import { redact } from "@/lib/redact";
 import { loadContext } from "./context";
 import { checkReply, containsSecrets, looksLikeInjection, MAX_LENGTH, needsHuman, offTopic, SCOPE_REPLY, SECRETS_WARNING } from "./guardrails";
@@ -144,6 +145,7 @@ export async function runAgent(conversationId: string, opts: { commentId?: strin
     return { drafted: true, model, tools: draft.tools.map((t) => t.name) };
   }
   await bumpUsage(business.id, "aiReplies");
+  await enqueue("contact.summarize", { contactId: ctx.contact.id }, { businessId: business.id, dedupeKey: `summary:${ctx.contact.id}`, runAt: new Date(Date.now() + 10 * 60_000) });
   await db.update(schema.conversations).set({ status: draft.handedOff ? "needs_human" : "waiting_customer" }).where(and(eq(schema.conversations.id, conversationId), eq(schema.conversations.mode, "ai")));
   await planNudge(ctx);
   return { replied: true, model, tools: draft.tools.map((t) => t.name) };

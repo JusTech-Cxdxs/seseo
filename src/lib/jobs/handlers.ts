@@ -50,6 +50,11 @@ export async function runJob(job: ClaimedJob) {
     case "conversion.send":
       await sendConversion(String(p.orderId));
       return;
+    case "contact.summarize": {
+      const { summarizeContact } = await import("@/lib/memory");
+      await summarizeContact(String(p.contactId));
+      return;
+    }
     case "contact.enrich":
       await enrichContact(String(p.contactId), String(p.channelId), String(p.handle));
       return;

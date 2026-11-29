@@ -40,3 +40,9 @@ Later: ads, LinkedIn.
 - New: **transfer receipts on WhatsApp**: a picture/PDF sent while an order is unpaid is filed under "Transfers to confirm", the customer is told it's being checked (in their language), the owner is alerted. The agent never confirms a transfer.
 - Tests: `tests/integration/payments.test.ts` drives the real webhook routes with Paystack/Flutterwave's APIs simulated.
 - Needs from you: each client's Paystack/Flutterwave keys (entered in Settings, stored encrypted) and the webhook URLs pasted into their dashboards.
+
+### 4. Customer memory: done
+- Already: facts learned from every message (name, phone, email, birthday, city, budget, colour, quantity, timing, company) and through the agent's `remember_fact` tool; sensitive data refused (NDPA); one customer across channels by phone/email.
+- New: **running summary** per customer, refreshed 10 minutes after the agent replies (the model writes it when a key is set; otherwise built from facts and orders), plus a "Rewrite the summary" button.
+- New: **merge duplicates** (same person on Instagram and WhatsApp): suggested matches by phone, email or name; merging moves conversations (combining same-channel threads), identities, facts, orders, payments, bookings and follow-ups; future messages land on the kept record.
+- Tests: `tests/integration/memory.test.ts`.

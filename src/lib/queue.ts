@@ -22,6 +22,7 @@ export type JobKind =
   | "ads.sync"
   | "conversion.send"
   | "contact.enrich"
+  | "contact.summarize"
   | "sweep";
 
 export type EnqueueOpts = {
