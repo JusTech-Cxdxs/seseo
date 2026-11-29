@@ -199,3 +199,30 @@ export async function businessesDueForBrief(now = new Date()) {
   return due;
 }
 
+
+/** Businesses due now, grouped by who receives their brief, so an owner of several gets one message. */
+export async function dueBriefGroups(now = new Date()) {
+  const ids = await businessesDueForBrief(now);
+  if (!ids.length) return [];
+  const rows = await db.select({ id: schema.businesses.id, briefTo: schema.businesses.briefTo, accountId: schema.businesses.accountId }).from(schema.businesses);
+  const groups = new Map<string, string[]>();
+  for (const id of ids) {
+    const b = rows.find((r) => r.id === id)!;
+    const to = (b.briefTo ?? {}) as { whatsapp?: string; email?: string };
+    const key = `${b.accountId}:${to.whatsapp ?? ""}:${(to.email ?? "").toLowerCase()}`;
+    groups.set(key, [...(groups.get(key) ?? []), id]);
+  }
+  return [...groups.values()];
+}
+
+/** One message for several businesses: the total first, then each business's own lines. */
+export function combinedBrief(parts: Array<{ name: string; figures: BriefFigures; narrative: string }>) {
+  if (parts.length === 1) return parts[0].narrative;
+  const byCurrency = new Map<string, number>();
+  for (const p of parts) byCurrency.set(p.figures.currency, (byCurrency.get(p.figures.currency) ?? 0) + p.figures.collected);
+  const total = [...byCurrency.entries()].map(([c, v]) => formatMoney(v, c)).join(" + ");
+  const needs = parts.reduce((s, p) => s + p.figures.needsHuman + p.figures.pendingTransfers, 0);
+  const head = [`Good morning! Your money brief for ${parts.length} businesses, ${parts[0].figures.day}:`, `💰 Collected ${total} in total.${needs ? ` 🙋 ${needs} thing${needs === 1 ? "" : "s"} need you.` : ""}`];
+  const sections = parts.map((p) => `— ${p.name} —\n${p.narrative.split("\n").filter((l) => !/^Good morning/.test(l)).join("\n")}`);
+  return [...head, "", ...sections].join("\n");
+}

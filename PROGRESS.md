@@ -46,3 +46,10 @@ Later: ads, LinkedIn.
 - New: **running summary** per customer, refreshed 10 minutes after the agent replies (the model writes it when a key is set; otherwise built from facts and orders), plus a "Rewrite the summary" button.
 - New: **merge duplicates** (same person on Instagram and WhatsApp): suggested matches by phone, email or name; merging moves conversations (combining same-channel threads), identities, facts, orders, payments, bookings and follow-ups; future messages land on the kept record.
 - Tests: `tests/integration/memory.test.ts`.
+
+### 5. Morning brief: done
+- Already: collections vs same day last week, what's owed, overdue instalments, transfers to confirm, chats by channel, agent share, hand-overs, best seller, top source, bookings, birthdays, posts, ad spend; written by the model when a key is set; stored per day; page with history and "Build now".
+- New: **one brief per owner** across all their businesses (grouped by recipient) with a combined total.
+- New: fixed the WhatsApp delivery: template variables can't contain line breaks, so the brief is flattened for the template; when the owner has messaged the business in the last 24h it goes as a **free normal message**.
+- New: WhatsApp charges this month appear in the brief; the brief links to the full page.
+- Tests: `tests/integration/brief.test.ts`.

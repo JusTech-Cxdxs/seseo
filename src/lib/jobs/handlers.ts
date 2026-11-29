@@ -2,7 +2,7 @@ import { eq, sql } from "drizzle-orm";
 import { db, schema } from "@/db";
 import { runAgent } from "@/lib/agent/engine";
 import { sendConversion } from "@/lib/ads";
-import { buildBrief, businessesDueForBrief } from "@/lib/brief";
+import { buildBrief, combinedBrief, dueBriefGroups, type BriefFigures } from "@/lib/brief";
 import { parseMeta } from "@/lib/channels/meta";
 import { parseEmail, parseTelegram, parseTikTok } from "@/lib/channels/others";
 import type { InboundEvent } from "@/lib/channels/types";
@@ -39,9 +39,18 @@ export async function runJob(job: ClaimedJob) {
       await publishPost(String(p.postId));
       return;
     case "brief.build": {
-      const brief = await buildBrief(String(p.businessId));
-      const sent = await notifyOwner(String(p.businessId), `Your money brief for ${brief.day}`, brief.narrative);
-      await db.update(schema.briefs).set({ deliveredTo: sent }).where(eq(schema.briefs.id, brief.id));
+      // One brief per business, delivered as one message per recipient.
+      const ids = Array.isArray(p.businessIds) ? (p.businessIds as string[]) : [String(p.businessId)];
+      const parts = [];
+      for (const id of ids) {
+        const brief = await buildBrief(id);
+        const [b] = await db.select({ name: schema.businesses.name }).from(schema.businesses).where(eq(schema.businesses.id, id));
+        parts.push({ id: brief.id, name: b.name, figures: brief.figures as BriefFigures, narrative: brief.narrative, day: brief.day });
+      }
+      const text = combinedBrief(parts);
+      const { env } = await import("@/lib/env");
+      const sent = await notifyOwner(ids[0], `Your money brief for ${parts[0].day}`, text, { link: `${env.appUrl}/app/brief` });
+      for (const part of parts) await db.update(schema.briefs).set({ deliveredTo: sent }).where(eq(schema.briefs.id, part.id));
       return;
     }
     case "webhook.deliver":
@@ -83,9 +92,9 @@ export async function sweep() {
   for (const f of await dueFollowUps()) await enqueue("followup.run", { followUpId: f.id }, { businessId: f.businessId, dedupeKey: `fu:${f.id}` });
   const posts = await db.execute<{ id: string; business_id: string }>(sql`select id, business_id from posts where status = 'scheduled' and scheduled_at <= now() limit 100`);
   for (const r of posts.rows) await enqueue("post.publish", { postId: r.id }, { businessId: r.business_id, dedupeKey: `post:${r.id}` });
-  for (const id of await businessesDueForBrief()) {
-    await enqueue("brief.build", { businessId: id }, { businessId: id, dedupeKey: `brief:${id}:${new Date().toISOString().slice(0, 13)}` });
-    await planBirthdays(id);
+  for (const ids of await dueBriefGroups()) {
+    await enqueue("brief.build", { businessIds: ids }, { businessId: ids[0], dedupeKey: `brief:${ids.join(",")}:${new Date().toISOString().slice(0, 13)}` });
+    for (const id of ids) await planBirthdays(id);
   }
   await escalateWaiting();
   if (Math.random() < 0.02) await prune();
