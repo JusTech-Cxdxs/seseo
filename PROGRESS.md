@@ -62,3 +62,9 @@ Later: ads, LinkedIn.
 - New webhook `booking.updated`.
 - **EJO side** (branch `claude/sales-robot-repo-setup-mfxgzv` in ejo100): service-due reminders also go to Seseo, which offers a slot on WhatsApp (plus the earlier ready-for-collection and checkout links). All no-ops until configured.
 - Tests: `tests/integration/bookings-ejo.test.ts`.
+
+### 7. Scheduled posting: done
+- Already: schedule posts for Instagram, Facebook Pages, TikTok and LinkedIn; AI caption drafts from the catalogue; "Publish now"; per-channel results; reminder mode with the caption sent to the owner.
+- New: **Instagram carousels** (up to 10 pictures/videos) and **video processing**: waits until Meta finishes processing before publishing; a broken file fails clearly, a slow one is retried by the queue. Published posts link to their Instagram permalink.
+- New: **edit** drafts, scheduled and failed posts; **"Posted ✓"** to record a post made by hand after a reminder; **daily posting cap** per account (`DAILY_POST_LIMIT`, default 25); only public https media links accepted.
+- Tests: `tests/integration/posts.test.ts`.

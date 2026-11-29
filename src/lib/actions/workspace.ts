@@ -584,7 +584,8 @@ function parseMedia(s: string) {
   for (const l of lines(s).slice(0, 10)) {
     const [u, t] = l.split(/\s+/);
     try {
-      if (!["https:", "http:"].includes(new URL(u).protocol)) continue;
+      // Platforms fetch media themselves: only public https links work.
+      if (new URL(u).protocol !== "https:") continue;
     } catch {
       continue;
     }
@@ -621,8 +622,7 @@ export async function savePost(_: FormState, form: FormData): Promise<FormState>
       const [p] = await db.select({ id: schema.products.id }).from(schema.products).where(and(eq(schema.products.id, productId), eq(schema.products.businessId, ws.business.id)));
       if (!p) return { error: "That product was not found." };
     }
-    await db.insert(schema.posts).values({
-      businessId: ws.business.id,
+    const values = {
       caption,
       media,
       channelIds,
@@ -630,9 +630,22 @@ export async function savePost(_: FormState, form: FormData): Promise<FormState>
       scheduledAt,
       status: scheduledAt ? "scheduled" : "draft",
       mode: str(form, "mode") === "remind" ? "remind" : "auto",
-      createdBy: "human",
       campaign: str(form, "campaign", 80) || null,
-    });
+    };
+    const editing = str(form, "postId", 60);
+    if (editing) {
+      // Only posts that haven't gone out can change; results start over.
+      const [u] = await db
+        .update(schema.posts)
+        .set({ ...values, results: {} })
+        .where(and(eq(schema.posts.id, editing), eq(schema.posts.businessId, ws.business.id), sql`${schema.posts.status} in ('draft','scheduled','failed')`))
+        .returning({ id: schema.posts.id });
+      if (!u) return { error: "This post can no longer be changed (it is publishing or already out)." };
+      await audit({ businessId: ws.business.id, actor: ws.user.id, action: "post.edit", target: editing });
+      revalidatePath("/app/content");
+      return { ok: scheduledAt ? "Saved and scheduled." : "Saved as a draft." };
+    }
+    await db.insert(schema.posts).values({ businessId: ws.business.id, createdBy: "human", ...values });
     revalidatePath("/app/content");
     return { ok: scheduledAt ? "Scheduled." : "Saved as a draft. Use Publish now when you're ready." };
   });
@@ -957,4 +970,11 @@ export async function saveKeys(_: FormState, form: FormData): Promise<FormState>
     revalidatePath("/app/settings");
     return { ok: "Keys saved and locked away." };
   });
+}
+
+export async function markPostedAction(form: FormData) {
+  const ws = await authorize("content.publish");
+  const { markPosted } = await import("@/lib/posts");
+  await markPosted(ws.business.id, str(form, "id", 60), str(form, "channelId", 60), str(form, "url", 500) || undefined);
+  revalidatePath("/app/content");
 }

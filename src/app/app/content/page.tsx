@@ -1,7 +1,7 @@
 import { and, asc, desc, eq, gte, isNull, lt, or } from "drizzle-orm";
 import { db, schema } from "@/db";
 import { ChannelBadge, Empty, PageHeader, Status } from "@/components/ui";
-import { deletePost, draftCaption, publishNow, savePost } from "@/lib/actions/workspace";
+import { deletePost, draftCaption, markPostedAction, publishNow, savePost } from "@/lib/actions/workspace";
 import { requireWorkspace } from "@/lib/auth";
 import { ADAPTERS, type ChannelKind } from "@/lib/channels";
 import { formatMoney } from "@/lib/money";
@@ -73,6 +73,22 @@ function PostCard({ post, channels, tz, canPublish }: { post: Post; channels: Ma
             <button className="btn-primary px-3 py-1 text-xs" data-testid="publish-now">{post.status === "failed" || post.status === "partly_published" ? "Try again now" : "Publish now"}</button>
           </form>
         ) : null}
+        {["draft", "scheduled", "failed"].includes(post.status) ? (
+          <a href={`/app/content?edit=${post.id}`} className="btn-ghost px-3 py-1 text-xs" data-testid="edit-post">Edit</a>
+        ) : null}
+        {canPublish
+          ? Object.entries(post.results)
+              .filter(([, r]) => r.ok && r.externalId === "reminder")
+              .map(([id]) => (
+                <form key={id} action={markPostedAction} className="flex gap-1">
+                  <input type="hidden" name="id" value={post.id} />
+                  <input type="hidden" name="channelId" value={id} />
+                  <label htmlFor={`mp-${post.id}-${id}`} className="sr-only">Link to the post</label>
+                  <input id={`mp-${post.id}-${id}`} name="url" placeholder="Link (optional)" className="input w-40 py-1 text-xs" />
+                  <button className="btn-ghost px-3 py-1 text-xs" data-testid="mark-posted">Posted on {channels.get(id)?.name ?? "channel"} ✓</button>
+                </form>
+              ))
+          : null}
         {post.status !== "publishing" ? (
           <form action={deletePost}>
             <input type="hidden" name="id" value={post.id} />
@@ -84,10 +100,12 @@ function PostCard({ post, channels, tz, canPublish }: { post: Post; channels: Ma
   );
 }
 
-export default async function ContentPage() {
+export default async function ContentPage({ searchParams }: { searchParams: Promise<{ edit?: string }> }) {
   const ws = await requireWorkspace("content.edit");
+  const { edit: editId } = await searchParams;
   const biz = ws.business;
   const tz = biz.timezone;
+  const [editing] = editId ? await db.select().from(schema.posts).where(and(eq(schema.posts.id, editId), eq(schema.posts.businessId, biz.id))) : [];
   const today = localDay(new Date(), tz);
   const from = new Date(Date.now() - 14 * 86400_000);
   const to = new Date(Date.now() + 31 * 86400_000);
@@ -158,8 +176,24 @@ export default async function ContentPage() {
 
         <aside>
           <section className="card p-5 lg:sticky lg:top-4" aria-labelledby="new-h">
-            <h2 id="new-h" className="mb-3 text-lg font-bold">New post</h2>
+            <h2 id="new-h" className="mb-3 text-lg font-bold">{editing ? "Edit post" : "New post"}</h2>
+            {editing ? <a href="/app/content" className="mb-3 block text-xs text-brand">← New post instead</a> : null}
             <PostForm
+              key={editing?.id ?? "new"}
+              initial={
+                editing
+                  ? {
+                      id: editing.id,
+                      caption: editing.caption,
+                      media: editing.media.map((m) => (m.type === "video" ? `${m.url} video` : m.url)).join("\n"),
+                      channelIds: editing.channelIds,
+                      day: editing.scheduledAt ? localDay(editing.scheduledAt, tz) : "",
+                      time: editing.scheduledAt ? new Intl.DateTimeFormat("en-GB", { timeZone: tz, hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(editing.scheduledAt) : "",
+                      mode: editing.mode,
+                      productId: editing.productId ?? "",
+                    }
+                  : undefined
+              }
               save={savePost}
               draft={draftCaption}
               channels={publishable.map((c) => ({ id: c.id, label: `${ADAPTERS[c.kind as ChannelKind].label} · ${c.name}` }))}

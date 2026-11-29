@@ -115,6 +115,7 @@ export function PostForm({
   products,
   today,
   canPublish,
+  initial,
 }: {
   save: (state: { error?: string; ok?: string } | undefined, form: FormData) => Promise<{ error?: string; ok?: string } | undefined>;
   draft: (productId: string, note: string) => Promise<{ caption?: string; error?: string }>;
@@ -122,9 +123,11 @@ export function PostForm({
   products: Opt[];
   today: string;
   canPublish: boolean;
+  /** Present when editing an existing post. */
+  initial?: { id: string; caption: string; media: string; channelIds: string[]; day: string; time: string; mode: string; productId: string };
 }) {
-  const [caption, setCaption] = useState("");
-  const [productId, setProductId] = useState("");
+  const [caption, setCaption] = useState(initial?.caption ?? "");
+  const [productId, setProductId] = useState(initial?.productId ?? "");
   const [draftError, setDraftError] = useState<string | null>(null);
   const [drafting, startDraft] = useTransition();
   const [state, formAction] = useActionState(async (prev: { error?: string; ok?: string } | undefined, fd: FormData) => {
@@ -138,6 +141,7 @@ export function PostForm({
 
   return (
     <form action={formAction} className="space-y-4" data-testid="post-form">
+      {initial ? <input type="hidden" name="postId" value={initial.id} /> : null}
       <div>
         <label className="label" htmlFor="post-product">Product (optional)</label>
         <div className="flex flex-wrap gap-2">
@@ -172,7 +176,7 @@ export function PostForm({
       </div>
       <div>
         <label className="label" htmlFor="post-media">Pictures and videos (one link per line, add &quot;video&quot; after a video link)</label>
-        <textarea id="post-media" name="media" rows={2} className="input font-mono text-xs" placeholder={"https://…/photo.jpg\nhttps://…/clip.mp4 video"} />
+        <textarea id="post-media" name="media" rows={2} className="input font-mono text-xs" defaultValue={initial?.media} placeholder={"https://…/photo.jpg\nhttps://…/clip.mp4 video"} />
       </div>
       <fieldset>
         <legend className="label">Post on</legend>
@@ -180,7 +184,7 @@ export function PostForm({
           <div className="flex flex-wrap gap-3">
             {channels.map((c) => (
               <label key={c.id} className="flex items-center gap-2 text-sm">
-                <input type="checkbox" name="channelIds" value={c.id} /> {c.label}
+                <input type="checkbox" name="channelIds" value={c.id} defaultChecked={initial?.channelIds.includes(c.id)} /> {c.label}
               </label>
             ))}
           </div>
@@ -191,15 +195,15 @@ export function PostForm({
       <div className="grid gap-3 sm:grid-cols-3">
         <div>
           <label className="label" htmlFor="post-day">Date</label>
-          <input id="post-day" name="day" type="date" min={today} className="input" />
+          <input id="post-day" name="day" type="date" min={today} className="input" defaultValue={initial?.day} />
         </div>
         <div>
           <label className="label" htmlFor="post-time">Time</label>
-          <input id="post-time" name="time" type="time" defaultValue="10:00" className="input" />
+          <input id="post-time" name="time" type="time" defaultValue={initial?.time || "10:00"} className="input" />
         </div>
         <div>
           <label className="label" htmlFor="post-mode">How</label>
-          <select id="post-mode" name="mode" className="input" defaultValue="auto">
+          <select id="post-mode" name="mode" className="input" defaultValue={initial?.mode ?? "auto"}>
             <option value="auto">Post for me</option>
             <option value="remind">Remind me to post it</option>
           </select>
@@ -208,7 +212,7 @@ export function PostForm({
       <p className="text-xs text-ink-3">
         Leave the date empty to keep it as a draft.{canPublish ? "" : " Someone with publishing rights will need to press Publish now."}
       </p>
-      <OnceSubmit>Save post</OnceSubmit>
+      <OnceSubmit>{initial ? "Save changes" : "Save post"}</OnceSubmit>
       {state?.error ? <p role="alert" className="rounded-xl bg-bad-soft px-3 py-2 text-sm text-bad">{state.error}</p> : null}
       {state?.ok ? <p role="status" className="rounded-xl bg-ok-soft px-3 py-2 text-sm text-ok">{state.ok}</p> : null}
     </form>

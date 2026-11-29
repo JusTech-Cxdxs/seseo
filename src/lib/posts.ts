@@ -1,4 +1,4 @@
-import { eq, inArray } from "drizzle-orm";
+import { eq, inArray, sql } from "drizzle-orm";
 import { db, schema } from "@/db";
 import { adapter, contextOf } from "@/lib/channels";
 import { ChannelError } from "@/lib/channels/types";
@@ -28,6 +28,16 @@ export async function publishPost(postId: string) {
       results[ch.id] = { ok: true, externalId: "reminder" };
       continue;
     }
+    // Platforms cap how often an account may post (Instagram: about 100 API posts a day). Stay well under.
+    const cap = Number(process.env.DAILY_POST_LIMIT ?? 25);
+    const recent = await db.execute<{ n: number }>(sql`
+      select count(*)::int as n from posts
+      where business_id = ${post.businessId} and id <> ${post.id} and scheduled_at > now() - interval '24 hours'
+        and results->${ch.id}->>'ok' = 'true' and coalesce(results->${ch.id}->>'externalId', '') <> 'reminder'`);
+    if (Number(recent.rows[0]?.n ?? 0) >= cap) {
+      results[ch.id] = { ok: false, error: `Daily limit of ${cap} posts on this account reached; try again tomorrow.` };
+      continue;
+    }
     try {
       const r = await a.publish!(contextOf(ch), { caption: post.caption, media: post.media });
       results[ch.id] = { ok: true, externalId: r.externalId, url: r.url };
@@ -51,4 +61,14 @@ export async function publishPost(postId: string) {
   const status = values.every((r) => r.ok) ? (reminders.length === values.length ? "reminder_sent" : "published") : values.some((r) => r.ok) ? "partly_published" : "failed";
   await db.update(schema.posts).set({ status, results }).where(eq(schema.posts.id, post.id));
   if (status === "published" || status === "partly_published") await emit(post.businessId, "post.published", { postId: post.id, results });
+}
+
+/** After a reminder, the owner posted it by hand: record where, so reports show it as published. */
+export async function markPosted(businessId: string, postId: string, channelId: string, link?: string) {
+  const [post] = await db.select().from(schema.posts).where(eq(schema.posts.id, postId));
+  if (!post || post.businessId !== businessId || !post.channelIds.includes(channelId)) return null;
+  const results = { ...post.results, [channelId]: { ok: true, externalId: "manual", url: link && /^https:\/\//.test(link) ? link : undefined } };
+  const allDone = post.channelIds.every((id) => results[id]?.ok && results[id]?.externalId !== "reminder");
+  const [u] = await db.update(schema.posts).set({ results, status: allDone ? "published" : post.status }).where(eq(schema.posts.id, postId)).returning();
+  return u;
 }

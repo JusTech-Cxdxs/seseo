@@ -256,15 +256,36 @@ function messagingAdapter(kind: "instagram" | "messenger"): ChannelAdapter {
         const id = r.post_id ?? r.id ?? "";
         return { externalId: id, url: id ? `https://www.facebook.com/${id}` : undefined };
       }
-      // Instagram: create a container, then publish it. Needs at least one picture or video.
-      const first = post.media[0];
-      if (!first) throw new ChannelError("Instagram posts need a picture or a video.", false, "no_media");
-      const container = await platformFetch<{ id: string }>(url(ctx, `${ctx.externalId}/media`), {
-        body: first.type === "video" ? { media_type: "REELS", video_url: first.url, caption: post.caption } : { image_url: first.url, caption: post.caption },
-        headers: auth(ctx),
-      });
-      const r = await platformFetch<{ id: string }>(url(ctx, `${ctx.externalId}/media_publish`), { body: { creation_id: container.id }, headers: auth(ctx) });
-      return { externalId: r.id };
+      // Instagram: create a container (a carousel for several items), wait until Meta has processed any
+      // video, then publish it. Needs at least one picture or video; up to 10 items.
+      const items = post.media.slice(0, 10);
+      if (!items.length) throw new ChannelError("Instagram posts need a picture or a video.", false, "no_media");
+      const caption = post.caption.slice(0, 2200);
+      let creationId: string;
+      if (items.length === 1) {
+        const first = items[0];
+        const c = await platformFetch<{ id: string }>(url(ctx, `${ctx.externalId}/media`), {
+          body: first.type === "video" ? { media_type: "REELS", video_url: first.url, caption } : { image_url: first.url, caption },
+          headers: auth(ctx),
+        });
+        creationId = c.id;
+      } else {
+        const children: string[] = [];
+        for (const m of items) {
+          const c = await platformFetch<{ id: string }>(url(ctx, `${ctx.externalId}/media`), {
+            body: m.type === "video" ? { media_type: "VIDEO", video_url: m.url, is_carousel_item: true } : { image_url: m.url, is_carousel_item: true },
+            headers: auth(ctx),
+          });
+          children.push(c.id);
+        }
+        for (const id of children) await waitForContainer(ctx, id);
+        const parent = await platformFetch<{ id: string }>(url(ctx, `${ctx.externalId}/media`), { body: { media_type: "CAROUSEL", children: children.join(","), caption }, headers: auth(ctx) });
+        creationId = parent.id;
+      }
+      await waitForContainer(ctx, creationId);
+      const r = await platformFetch<{ id: string }>(url(ctx, `${ctx.externalId}/media_publish`), { body: { creation_id: creationId }, headers: auth(ctx) });
+      const link = await platformFetch<{ permalink?: string }>(`${url(ctx, r.id)}?fields=permalink`, { method: "GET", headers: auth(ctx) }).catch(() => ({ permalink: undefined }));
+      return { externalId: r.id, url: link.permalink };
     },
   };
 }
@@ -302,4 +323,20 @@ export async function downloadWhatsAppMedia(ctx: ChannelContext, mediaId: string
   const res = await fetch(r.url, { headers: auth(ctx) });
   if (!res.ok) return null;
   return { body: await res.arrayBuffer(), type: r.mime_type ?? res.headers.get("content-type") ?? "application/octet-stream" };
+}
+
+/** Instagram processes uploaded videos before they can be published: poll the container's status. */
+export async function waitForContainer(ctx: ChannelContext, id: string, opts: { tries?: number; delayMs?: number } = {}) {
+  const tries = opts.tries ?? 30;
+  const delay = opts.delayMs ?? 3000;
+  const base = ctx.config.login !== "facebook" ? igGraph(id) : graph(id);
+  for (let i = 0; i < tries; i++) {
+    const r = await platformFetch<{ status_code?: string; status?: string }>(`${base}?fields=status_code,status`, { method: "GET", headers: auth(ctx) });
+    const code = r.status_code;
+    if (!code || code === "FINISHED" || code === "PUBLISHED") return;
+    if (code === "ERROR" || code === "EXPIRED") throw new ChannelError(`Instagram could not process the media (${r.status ?? code}). Check the file's format and size.`, false, "media_error");
+    await new Promise((res) => setTimeout(res, delay));
+  }
+  // Still processing: let the queue try again later rather than holding a worker.
+  throw new ChannelError("Instagram is still processing the video; will try again shortly.", true, "processing");
 }
