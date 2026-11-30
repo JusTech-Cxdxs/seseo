@@ -1,6 +1,7 @@
 import { open } from "@/lib/secret-box";
 import { instagram, messenger, whatsapp } from "./meta";
-import { email, linkedin, sms, telegram, webchat } from "./others";
+import { linkedin } from "./linkedin";
+import { email, sms, telegram, webchat } from "./others";
 import { tiktok } from "./tiktok";
 import type { ChannelAdapter, ChannelContext, ChannelKind } from "./types";
 

@@ -8,7 +8,7 @@ import { enqueue } from "@/lib/queue";
 import { redact } from "@/lib/redact";
 import { loadContext } from "./context";
 import { checkReply, containsSecrets, looksLikeInjection, MAX_LENGTH, needsHuman, offTopic, SCOPE_REPLY, SECRETS_WARNING } from "./guardrails";
-import { needsApproval } from "./playbook";
+import { needsApproval, readPlaybook } from "./playbook";
 import { detectLanguage } from "./language";
 import { handoffText, offlineReply, type Draft } from "./offline";
 import { systemPrompt } from "./prompt";
@@ -170,6 +170,16 @@ function allowedLinkHosts(website: string, outcomes: ToolOutcome[]) {
 async function replyToComment(conversationId: string, kind: string, commentId: string, text: string, style: string, meta: Record<string, unknown>, draft = false) {
   if (style === "off") return;
   const a = adapter(kind);
+  if (!a.privateReply && !a.capabilities.dm) {
+    // LinkedIn: no private messages for apps. Answer in public (just the invitation if the business
+    // prefers not to answer in public) and invite them to WhatsApp, email or the website.
+    const [conv] = await db.select({ businessId: schema.conversations.businessId }).from(schema.conversations).where(eq(schema.conversations.id, conversationId));
+    const [biz] = conv ? await db.select({ playbook: schema.businesses.playbook }).from(schema.businesses).where(eq(schema.businesses.id, conv.businessId)) : [];
+    const { contactInvite, withInvite } = await import("@/lib/channels/linkedin");
+    const invite = conv ? await contactInvite(conv.businessId, readPlaybook(biz?.playbook).website) : "";
+    await sendMessage(conversationId, { text: withInvite(style === "dm_only" ? "Thank you!" : text, invite) }, { author: "ai", meta: { ...meta, publicOnly: true }, commentId, draft });
+    return;
+  }
   if (style !== "dm_only") {
     const pub = style === "reply_only" ? text : "Thank you! We've sent you a message with the details 📩";
     await sendMessage(conversationId, { text: pub }, { author: "ai", meta, commentId, draft });
