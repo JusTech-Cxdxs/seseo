@@ -4,6 +4,8 @@ import { z } from "zod";
 import { db, schema } from "@/db";
 import { findChannel, handleInbound } from "@/lib/conversations";
 import { clientKey, rateLimit } from "@/lib/guard";
+import { publish } from "@/lib/realtime/publish";
+import { widgetCors } from "@/lib/realtime/widget";
 
 export const dynamic = "force-dynamic";
 
@@ -13,28 +15,15 @@ export const dynamic = "force-dynamic";
  */
 const VISITOR = /^[A-Za-z0-9_-]{24,64}$/;
 
-function cors(req: Request, channel: { config: unknown } | null) {
-  const origin = req.headers.get("origin") ?? "";
-  const allowed = ((channel?.config as { allowedOrigins?: string[] })?.allowedOrigins ?? []).filter(Boolean);
-  const ok = !allowed.length || allowed.includes(origin);
-  return {
-    "access-control-allow-origin": ok && origin ? origin : allowed[0] ?? "*",
-    "access-control-allow-methods": "GET, POST, OPTIONS",
-    "access-control-allow-headers": "content-type",
-    "access-control-max-age": "86400",
-    vary: "origin",
-  };
-}
-
 export async function OPTIONS(req: Request, { params }: { params: Promise<{ key: string }> }) {
   const ch = await findChannel("webchat", (await params).key);
-  return new Response(null, { status: 204, headers: cors(req, ch) });
+  return new Response(null, { status: 204, headers: widgetCors(req, ch) });
 }
 
 export async function GET(req: Request, { params }: { params: Promise<{ key: string }> }) {
   const { key } = await params;
   const ch = await findChannel("webchat", key);
-  const headers = cors(req, ch);
+  const headers = widgetCors(req, ch);
   if (!ch) return Response.json({ error: "Unknown chat" }, { status: 404, headers });
   const q = new URL(req.url).searchParams;
   const visitor = q.get("visitor") ?? "";
@@ -56,7 +45,13 @@ export async function GET(req: Request, { params }: { params: Promise<{ key: str
     .orderBy(asc(schema.messages.createdAt))
     .limit(100);
   // Delivered as soon as the widget fetched them.
-  await db.update(schema.messages).set({ status: "delivered" }).where(and(eq(schema.messages.conversationId, conv.id), eq(schema.messages.status, "sent")));
+  const delivered = await db
+    .update(schema.messages)
+    .set({ status: "delivered" })
+    .where(and(eq(schema.messages.conversationId, conv.id), eq(schema.messages.status, "sent")))
+    .returning({ id: schema.messages.id });
+  // The team sees the ticks move; the visitor's own stream ignores status changes it caused itself.
+  if (delivered.length) await publish(ch.businessId, "message.updated", { c: conv.id, status: "delivered", n: delivered.length, widget: true });
   return Response.json(
     {
       config: publicConfig(ch),
@@ -87,7 +82,7 @@ const postBody = z.object({
 export async function POST(req: Request, { params }: { params: Promise<{ key: string }> }) {
   const { key } = await params;
   const ch = await findChannel("webchat", key);
-  const headers = cors(req, ch);
+  const headers = widgetCors(req, ch);
   if (!ch) return Response.json({ error: "Unknown chat" }, { status: 404, headers });
   const parsed = postBody.safeParse(await req.json().catch(() => ({})));
   if (!parsed.success) return Response.json({ error: "Invalid message" }, { status: 422, headers });

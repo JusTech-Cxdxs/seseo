@@ -2,6 +2,7 @@
 
 import { and, eq } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
+import { publish } from "@/lib/realtime/publish";
 import { db, schema } from "@/db";
 import { authorize } from "@/lib/auth";
 import { audit } from "@/lib/audit";
@@ -43,6 +44,7 @@ export async function handBack(form: FormData) {
   const conv = await ownConversation(ws.business.id, String(form.get("conversationId")));
   await setMode(conv.id, "ai");
   await db.update(schema.conversations).set({ status: "open", handoffReason: null, priority: 0 }).where(eq(schema.conversations.id, conv.id));
+  await publish(conv.businessId, "conversation.updated", { c: conv.id, status: "open" });
   // If the customer is waiting on an answer, let the agent pick it up now.
   await enqueue("agent.reply", { conversationId: conv.id }, { businessId: ws.business.id, lockKey: `conv:${conv.id}`, dedupeKey: `reply:${conv.id}` });
   await audit({ businessId: ws.business.id, actor: ws.user.id, action: "conversation.hand_back", target: conv.id });
@@ -53,6 +55,7 @@ export async function closeConversation(form: FormData) {
   const ws = await authorize("inbox.reply");
   const conv = await ownConversation(ws.business.id, String(form.get("conversationId")));
   await db.update(schema.conversations).set({ status: "closed", unread: 0 }).where(eq(schema.conversations.id, conv.id));
+  await publish(conv.businessId, "conversation.updated", { c: conv.id, status: "closed" });
   revalidatePath("/app");
 }
 
@@ -100,6 +103,7 @@ export async function assign(form: FormData) {
   const allowed = await db.select({ userId: schema.memberships.userId }).from(schema.memberships).where(eq(schema.memberships.accountId, ws.account.id));
   if (userId && !allowed.some((a) => a.userId === userId)) return;
   await db.update(schema.conversations).set({ assigneeId: userId || null }).where(eq(schema.conversations.id, conv.id));
+  await publish(conv.businessId, "conversation.updated", { c: conv.id, assigned: !!userId });
   await audit({ businessId: ws.business.id, actor: ws.user.id, action: "conversation.assign", target: conv.id, detail: { to: userId || null } });
   revalidatePath(`/app/c/${conv.id}`);
 }

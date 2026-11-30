@@ -21,8 +21,8 @@ export default async function Done({ params }: { params: Promise<{ ref: string }
   const paid = p.status === "paid";
   return (
     <main className="grid min-h-dvh place-items-center px-4">
-      <div className="card w-full max-w-md p-6 text-center">
-        <Mascot size={80} mood="wave" className="mx-auto" />
+      <div className={`card w-full max-w-md p-6 text-center ${paid ? "border-t-4 border-t-brand" : ""}`}>
+        <Mascot size={paid ? 112 : 88} mood={paid ? "celebrate" : "thinking"} className="mx-auto" label={paid ? "Seso celebrating your payment" : "Seso checking your payment"} />
         <h1 className="mt-4 text-2xl font-extrabold" data-testid="pay-result">{paid ? "Payment received. Thank you!" : "We're confirming your payment"}</h1>
         <p className="mt-2 text-ink-2">
           {paid ? `${formatMoney(p.amount, p.currency)} to ${biz.name}. You'll get a confirmation in your chat.` : "This can take a minute. You'll get a message in your chat as soon as it's confirmed."}

@@ -8,6 +8,7 @@ import { normalizePhone } from "@/lib/phone";
 import { enqueue } from "@/lib/queue";
 import { extractFacts } from "@/lib/agent/memory";
 import { detectLanguage } from "@/lib/agent/language";
+import { publish } from "@/lib/realtime/publish";
 
 /**
  * The path every customer message takes:
@@ -98,13 +99,13 @@ async function conversationFor(channel: Channel, contactId: string, kind: "dm" |
     threadRef ? eq(schema.conversations.threadRef, threadRef) : isNull(schema.conversations.threadRef),
   );
   const [existing] = await db.select().from(schema.conversations).where(where).limit(1);
-  if (existing) return existing;
+  if (existing) return { ...existing, isNew: false };
   const [c] = await db
     .insert(schema.conversations)
     .values({ businessId: channel.businessId, channelId: channel.id, contactId, kind, threadRef })
     .onConflictDoNothing()
     .returning();
-  return c ?? (await db.select().from(schema.conversations).where(where).limit(1))[0];
+  return c ? { ...c, isNew: true } : { ...(await db.select().from(schema.conversations).where(where).limit(1))[0], isNew: false };
 }
 
 /** Stores one inbound event. Safe to call twice with the same event (platforms re-deliver). */
@@ -118,7 +119,7 @@ export async function handleInbound(ev: InboundEvent): Promise<{ conversationId?
     // Statuses can arrive out of order (read before delivered): only move forward, except to failed.
     const order = ["queued", "sent", "delivered", "read"];
     const later = order.slice(order.indexOf(ev.status) + 1);
-    await db
+    const changed = await db
       .update(schema.messages)
       .set({ status: ev.status, error: ev.error ?? null })
       .where(
@@ -127,7 +128,9 @@ export async function handleInbound(ev: InboundEvent): Promise<{ conversationId?
           eq(schema.messages.externalId, ev.externalId),
           ev.status === "failed" ? undefined : sql`${schema.messages.status} not in (${sql.join([...later, "failed"].map((x) => sql`${x}`), sql`, `)})`,
         ),
-      );
+      )
+      .returning({ id: schema.messages.id, conversationId: schema.messages.conversationId });
+    for (const m of changed) await publish(channel.businessId, "message.updated", { c: m.conversationId, m: m.id, status: ev.status });
     if (ev.pricing) await recordPricing(channel.id, ev.externalId, ev.pricing, ev.recipient);
     return {};
   }
@@ -173,6 +176,11 @@ async function storeMessage(channel: Channel, ev: InboundMessage) {
   await learnFromMessage(channel.businessId, contact, ev.text, msg.id);
   await cancelFollowUps(contact.id, "replied");
   await bumpUsage(channel.businessId, "inbound");
+  await announceInbound(channel, conv, contact, msg.id, ev.from.handle.startsWith("playground-"));
+  if (conv.isNew && !ev.from.handle.startsWith("playground-")) {
+    const { alertTeam } = await import("@/lib/notify");
+    await alertTeam(channel.businessId, "new_chat", { conversationId: conv.id, dedupe: `new:${conv.id}` });
+  }
   await emit(channel.businessId, "message.received", { conversationId: conv.id, contactId: contact.id, channel: channel.kind, text: ev.text.slice(0, 500) });
 
   // Wait a moment so a burst of short messages ("hi" "how much" "for the white one") gets one reply.
@@ -210,8 +218,23 @@ async function storeComment(channel: Channel, ev: InboundComment) {
     .set({ lastMessageAt: ev.at, lastPreview: `💬 ${ev.text}`.slice(0, 140), unread: sql`${schema.conversations.unread} + 1` })
     .where(eq(schema.conversations.id, conv.id));
   await learnFromMessage(channel.businessId, contact, ev.text, msg.id);
+  await announceInbound(channel, conv, contact, msg.id);
   await enqueue("agent.reply", { conversationId: conv.id, triggerMessageId: msg.id, commentId: ev.externalId }, { businessId: channel.businessId, lockKey: `conv:${conv.id}` });
   return { conversationId: conv.id };
+}
+
+/** Live update for the inbox: a new customer message, and a toast when it starts a new chat. */
+async function announceInbound(channel: Channel, conv: { id: string; isNew: boolean }, contact: Contact, messageId: string, pg = false) {
+  if (conv.isNew) await publish(channel.businessId, "conversation.created", { c: conv.id, name: contact.name ?? contact.phone ?? "A visitor", channel: channel.kind, pg });
+  await publish(channel.businessId, "message.created", { c: conv.id, m: messageId, dir: "in", author: "customer", channel: channel.kind });
+}
+
+/** The agent playground's test chat (a person trying the agent): no toasts or phone alerts for it. */
+async function isPlayground(conversationId: string) {
+  const r = await db.execute(sql`
+    select 1 from conversations c join contact_identities i on i.contact_id = c.contact_id and i.channel_kind = 'webchat'
+    where c.id = ${conversationId} and i.handle like 'playground-%' limit 1`);
+  return r.rows.length > 0;
 }
 
 /** Deterministic memory: name, email, birthday, city, budget and the like, from every message. */
@@ -284,6 +307,10 @@ export async function sendMessage(
     .returning();
   if (by.draft) {
     await db.update(schema.conversations).set({ status: "awaiting_approval" }).where(eq(schema.conversations.id, conversationId));
+    const pg = await isPlayground(conversationId);
+    await publish(conv.businessId, "approval.waiting", { c: conversationId, m: stored.id, draft: true, pg });
+    const { alertTeam } = await import("@/lib/notify");
+    if (!pg) await alertTeam(conv.businessId, "approval", { conversationId, dedupe: `approval:${conversationId}` });
     return stored;
   }
   await db
@@ -291,6 +318,7 @@ export async function sendMessage(
     .set({ lastMessageAt: new Date(), lastPreview: msg.text.slice(0, 140), unread: 0, ...(by.author === "human" ? { mode: conv.mode } : {}) })
     .where(eq(schema.conversations.id, conversationId));
   await enqueue("message.send", { messageId: stored.id }, { businessId: conv.businessId, lockKey: `send:${conversationId}`, maxAttempts: 6 });
+  await publish(conv.businessId, "message.created", { c: conversationId, m: stored.id, dir: "out", author: by.author });
   return stored;
 }
 
@@ -343,12 +371,15 @@ export async function deliver(messageId: string) {
       .update(schema.messages)
       .set({ status: "sent", externalId: externalId || null, error: null })
       .where(eq(schema.messages.id, m.id));
+    await publish(m.businessId, "message.updated", { c: m.conversationId, m: m.id, status: "sent" });
     await bumpUsage(m.businessId, "outbound");
   } catch (e) {
     const retryable = e instanceof ChannelError ? e.retryable : true;
     await db.update(schema.messages).set({ status: retryable ? "queued" : "failed", error: e instanceof Error ? e.message : String(e) }).where(eq(schema.messages.id, m.id));
     if (!retryable) {
       await db.update(schema.conversations).set({ status: "needs_human", handoffReason: `Message not delivered: ${e instanceof Error ? e.message : e}` }).where(eq(schema.conversations.id, conv.id));
+      await publish(m.businessId, "message.updated", { c: m.conversationId, m: m.id, status: "failed" });
+      await publish(m.businessId, "conversation.updated", { c: conv.id, status: "needs_human" });
       return;
     }
     throw e;
@@ -357,10 +388,12 @@ export async function deliver(messageId: string) {
 
 /** A person takes over (the agent stops answering this chat) or hands back. */
 export async function setMode(conversationId: string, mode: "ai" | "human", userId?: string) {
-  await db
+  const [c] = await db
     .update(schema.conversations)
     .set({ mode, assigneeId: mode === "human" ? (userId ?? null) : null, status: mode === "ai" ? "open" : "open", handoffReason: mode === "ai" ? null : undefined })
-    .where(eq(schema.conversations.id, conversationId));
+    .where(eq(schema.conversations.id, conversationId))
+    .returning({ businessId: schema.conversations.businessId });
+  if (c) await publish(c.businessId, "conversation.updated", { c: conversationId, mode });
 }
 
 export async function handoff(conversationId: string, reason: string, priority = 1) {
@@ -369,7 +402,13 @@ export async function handoff(conversationId: string, reason: string, priority =
     .set({ mode: "human", status: "needs_human", handoffReason: reason, priority, handoffAt: new Date(), escalatedAt: null })
     .where(eq(schema.conversations.id, conversationId))
     .returning();
-  if (conv) await emit(conv.businessId, "conversation.handoff", { conversationId, contactId: conv.contactId, reason, priority });
+  if (conv) {
+    const pg = await isPlayground(conversationId);
+    await publish(conv.businessId, "conversation.handoff", { c: conversationId, reason, priority, pg });
+    const { alertTeam } = await import("@/lib/notify");
+    if (!pg) await alertTeam(conv.businessId, "handover", { conversationId, reason, dedupe: `handover:${conversationId}:${conv.handoffAt?.getTime() ?? Date.now()}` });
+    await emit(conv.businessId, "conversation.handoff", { conversationId, contactId: conv.contactId, reason, priority });
+  }
   return conv;
 }
 
@@ -417,6 +456,7 @@ export async function approveDraft(messageId: string, businessId: string, userId
     .where(eq(schema.messages.id, m.id));
   await db.update(schema.conversations).set({ status: "waiting_customer", lastMessageAt: new Date(), lastPreview: text.slice(0, 140), unread: 0 }).where(eq(schema.conversations.id, m.conversationId));
   await enqueue("message.send", { messageId: m.id }, { businessId, lockKey: `send:${m.conversationId}`, maxAttempts: 6 });
+  await publish(businessId, "message.updated", { c: m.conversationId, m: m.id, status: "queued" });
   const created = ((m.meta ?? {}) as { created?: { bookings?: string[] } }).created;
   if (created?.bookings?.length) {
     const { confirmBookings } = await import("@/lib/bookings");
@@ -444,6 +484,7 @@ export async function discardDraft(messageId: string, businessId: string, userId
   if (m) {
     await voidDraft(m.id);
     await db.update(schema.conversations).set({ status: "open" }).where(eq(schema.conversations.id, m.conversationId));
+    await publish(businessId, "message.updated", { c: m.conversationId, m: m.id, status: "discarded", draft: true });
   }
   return m ?? null;
 }
@@ -494,6 +535,8 @@ export async function escalateWaiting(now = new Date()) {
     const { notifyOwner } = await import("@/lib/notify");
     const { env } = await import("@/lib/env");
     await notifyOwner(r.business_id, "A customer is waiting for a person", `🙋 ${r.name ?? "A customer"} has waited ${r.minutes} minutes for a person${r.reason ? ` (${r.reason})` : ""}.\nOpen the chat: ${env.appUrl}/app/c/${r.id}`);
+    const { alertTeam } = await import("@/lib/notify");
+    await alertTeam(r.business_id, "handover", { conversationId: r.id, reason: `waiting ${r.minutes} minutes`, dedupe: `escalate:${r.id}:${now.getTime()}` });
   }
   return due.length;
 }

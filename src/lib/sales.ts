@@ -1,4 +1,5 @@
 import { and, eq, inArray, sql } from "drizzle-orm";
+import { publish } from "@/lib/realtime/publish";
 import { db, schema } from "@/db";
 import { readPlaybook } from "@/lib/agent/playbook";
 import { cancelFollowUps, sendMessage } from "@/lib/conversations";
@@ -203,6 +204,7 @@ export async function markPaid(reference: string, opts: { confirmedBy: string; p
   if (!result) return { already: true };
   const { payment, order } = result;
   if (payment.contactId) await cancelFollowUps(payment.contactId, "paid", order?.id);
+  await publish(payment.businessId, "payment.paid", { p: payment.id, order: order?.reference, c: order?.conversationId ?? undefined, amount: formatMoney(payment.amount, order?.currency ?? payment.currency) });
   if (order) {
     await emit(payment.businessId, "order.paid", { orderId: order.id, reference: order.reference, amountPaid: payment.amount, total: order.total, paid: order.paid, status: order.status, contactId: order.contactId });
     if (order.conversationId) {
@@ -257,6 +259,9 @@ export async function transferProof(input: { businessId: string; orderReference:
     })
     .returning();
   await emit(input.businessId, "payment.pending_review", { paymentId: p.id, orderReference: order.reference, amount: p.amount });
+  await publish(input.businessId, "payment.review", { p: p.id, order: order.reference, c: order.conversationId ?? undefined });
+  const { alertTeam } = await import("@/lib/notify");
+  await alertTeam(input.businessId, "transfer", { conversationId: order.conversationId ?? undefined, paymentId: p.id, body: `Receipt for order ${order.reference} (${formatMoney(p.amount, p.currency)}). Check your bank, then confirm.`, dedupe: `transfer:${p.id}` });
   return p;
 }
 

@@ -3,6 +3,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { db, schema } from "@/db";
 import { AutoRefresh } from "@/components/AutoRefresh";
+import { TypingIndicator } from "@/components/realtime/RealtimeProvider";
 import { ActionForm, Submit } from "@/components/forms";
 import { ChannelBadge, Money, Status, timeAgo } from "@/components/ui";
 import { addNote, approveDraftAction, assign, closeConversation, discardDraftAction, handBack, reply, sendTemplate, takeOver } from "@/lib/actions/inbox";
@@ -168,6 +169,7 @@ export default async function ConversationPage({ params, searchParams }: { param
             );
           })}
         </ol>
+        <TypingIndicator conversationId={id} name={((ws.business.playbook ?? {}) as { agentName?: string }).agentName || "Seso"} />
 
         <div className="border-t border-line p-3">
           {conv.mode === "ai" ? <p className="mb-2 text-xs text-ink-3">The agent is answering. Writing here takes the chat over.</p> : null}

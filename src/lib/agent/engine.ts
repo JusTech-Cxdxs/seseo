@@ -1,4 +1,5 @@
 import { and, eq, gt, sql } from "drizzle-orm";
+import { publish } from "@/lib/realtime/publish";
 import { db, schema } from "@/db";
 import { chat, llmAvailable, textOf, type ContentBlock, type LlmMessage } from "@/lib/ai/llm";
 import { adapter } from "@/lib/channels";
@@ -28,7 +29,20 @@ const RECEIPT_TEXT: Record<string, (ref: string) => string> = {
  * One agent turn for one conversation: read the new customer messages, decide, act through tools, check
  * the reply against the business rules, then queue it. Runs in the worker as the agent.reply job.
  */
+/**
+ * One answer to the customer's latest messages. While it works, the dashboard and the website chat show
+ * "typing" (a live event at the start, and its end however the run finishes).
+ */
 export async function runAgent(conversationId: string, opts: { commentId?: string } = {}) {
+  const typing = { businessId: "" };
+  try {
+    return await answer(conversationId, opts, typing);
+  } finally {
+    if (typing.businessId) await publish(typing.businessId, "typing", { c: conversationId, on: false });
+  }
+}
+
+async function answer(conversationId: string, opts: { commentId?: string }, typing: { businessId: string }) {
   const ctx = await loadContext(conversationId);
   if (!ctx) return { skipped: "conversation gone" };
   const { conv, business, channel } = ctx;
@@ -39,6 +53,8 @@ export async function runAgent(conversationId: string, opts: { commentId?: strin
   const lastOut = [...ctx.history].reverse().findIndex((m) => m.direction === "out" && m.status !== "draft" && m.status !== "discarded");
   const pending = (lastOut === -1 ? ctx.history : ctx.history.slice(ctx.history.length - lastOut)).filter((m) => m.direction === "in");
   if (!pending.length) return { skipped: "nothing new" };
+  typing.businessId = business.id;
+  await publish(business.id, "typing", { c: conversationId, on: true });
   const text = pending.map((m) => m.body).join("\n").trim();
   const buttonId = (pending.at(-1)?.meta as { buttonId?: string } | undefined)?.buttonId;
   const lang = ctx.contact.language && ctx.contact.language !== "en" ? (ctx.contact.language as ReturnType<typeof detectLanguage>) : detectLanguage(text);

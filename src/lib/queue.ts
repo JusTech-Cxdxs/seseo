@@ -25,6 +25,7 @@ export type JobKind =
   | "contact.summarize"
   | "booking.notify"
   | "post.tiktok"
+  | "push.send"
   | "sweep";
 
 export type EnqueueOpts = {
@@ -118,6 +119,7 @@ export async function reap() {
 export async function prune() {
   await db.execute(sql`delete from jobs where (status = 'done' and finished_at < now() - interval '7 days') or (status = 'dead' and finished_at < now() - interval '30 days')`);
   await db.execute(sql`delete from webhook_events where created_at < now() - interval '14 days'`);
+  await db.execute(sql`delete from realtime_events where created_at < now() - interval '1 day'`);
 }
 
 export async function queueStats() {
