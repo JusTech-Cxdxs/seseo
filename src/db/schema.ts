@@ -502,8 +502,14 @@ export const broadcasts = pgTable("broadcasts", {
   body: text("body").notNull(),
   templateName: text("template_name"),
   scheduledAt: timestamp("scheduled_at", { withTimezone: true }),
-  status: text("status").notNull().default("draft"), // draft | scheduled | sending | sent | cancelled
+  status: text("status").notNull().default("draft"), // draft | scheduled | sending | sent | cancelled | failed
   stats: jsonb("stats").notNull().default({}),
+  // feat/broadcast: sending options and timing (see lib/broadcasts.ts).
+  /** {templateLanguage, templateParams[], templateCategory, subject, frequencyCap, ratePerSecond, allowPartial} */
+  options: jsonb("options").$type<BroadcastOptions>().notNull().default({}),
+  createdBy: text("created_by"),
+  startedAt: timestamp("started_at", { withTimezone: true }),
+  finishedAt: timestamp("finished_at", { withTimezone: true }),
   createdAt: created(),
 });
 
@@ -746,4 +752,52 @@ export const usage = pgTable(
     tokensOut: bigint("tokens_out", { mode: "number" }).notNull().default(0),
   },
   (t) => [primaryKey({ columns: [t.businessId, t.month] })],
+);
+
+// ---------------- broadcast (feat/broadcast)
+
+export type BroadcastOptions = {
+  templateLanguage?: string;
+  /** Template body variables in order ({{1}}, {{2}}...), each may hold {{first_name}}, {{last_product}}, {{city}}. */
+  templateParams?: string[];
+  /** Meta category the template is billed as; broadcasts default to marketing. */
+  templateCategory?: string;
+  subject?: string;
+  /** No more than this many marketing messages per customer in 7 days (default 2). */
+  frequencyCap?: number;
+  /** Messages per second on this channel (default 20). */
+  ratePerSecond?: number;
+  /** Over budget: send to as many as the budget allows instead of refusing. */
+  allowPartial?: boolean;
+};
+
+/**
+ * One row per customer a broadcast considered: who got it (and how far it went), who was left out and
+ * why. Also the record the weekly frequency cap counts.
+ */
+export const broadcastRecipients = pgTable(
+  "broadcast_recipients",
+  {
+    id: id(),
+    businessId: biz(),
+    broadcastId: text("broadcast_id").notNull().references(() => broadcasts.id, { onDelete: "cascade" }),
+    contactId: text("contact_id").notNull().references(() => contacts.id, { onDelete: "cascade" }),
+    conversationId: text("conversation_id"),
+    messageId: text("message_id"),
+    /** queued | sent | delivered | read | replied | failed | skipped */
+    status: text("status").notNull().default("queued"),
+    /** Why it was skipped or failed: no_consent | opted_out | no_address | frequency_cap | budget | error text */
+    reason: text("reason"),
+    /** Throttle slot: batch n goes out n seconds after the start. */
+    batch: integer("batch").notNull().default(0),
+    sentAt: timestamp("sent_at", { withTimezone: true }),
+    repliedAt: timestamp("replied_at", { withTimezone: true }),
+    costMicros: bigint("cost_micros", { mode: "number" }).notNull().default(0),
+    createdAt: created(),
+  },
+  (t) => [
+    uniqueIndex("broadcast_recipients_uq").on(t.broadcastId, t.contactId),
+    index("broadcast_recipients_batch_idx").on(t.broadcastId, t.batch, t.status),
+    index("broadcast_recipients_contact_idx").on(t.contactId, t.sentAt),
+  ],
 );

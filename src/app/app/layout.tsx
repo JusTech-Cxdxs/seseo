@@ -29,6 +29,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
     { href: "/app/bookings", label: "Bookings", icon: "📅" },
     { href: "/app/follow-ups", label: "Follow-ups", icon: "⏰" },
     { href: "/app/content", label: "Posts & schedule", icon: "📲" },
+    ...(can(r, "ads.edit") ? [{ href: "/app/broadcasts", label: "Broadcasts", icon: "📢" }] : []),
     { href: "/app/ads", label: "Ads", icon: "📣" },
     { href: "/app/catalogue", label: "Catalogue", icon: "🏷️" },
     ...(can(r, "agent.train") ? [{ href: "/app/agent", label: "Train the agent", icon: "🤖" }] : []),

@@ -25,7 +25,10 @@ export type JobKind =
   | "contact.summarize"
   | "booking.notify"
   | "post.tiktok"
-  | "sweep";
+  | "sweep"
+  | "broadcast.dispatch"
+  | "broadcast.batch"
+  | "voice.transcribe";
 
 export type EnqueueOpts = {
   businessId?: string | null;

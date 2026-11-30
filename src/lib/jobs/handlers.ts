@@ -92,6 +92,21 @@ export async function runJob(job: ClaimedJob) {
     case "sweep":
       await sweep();
       return;
+    case "broadcast.dispatch": {
+      const { dispatchBroadcast } = await import("@/lib/broadcasts");
+      await dispatchBroadcast(String(p.broadcastId));
+      return;
+    }
+    case "broadcast.batch": {
+      const { runBatch } = await import("@/lib/broadcasts");
+      await runBatch(String(p.broadcastId), Number(p.batch ?? 0));
+      return;
+    }
+    case "voice.transcribe": {
+      const { transcribeMessage } = await import("@/lib/voice");
+      await transcribeMessage(String(p.messageId));
+      return;
+    }
     default:
       throw new Error(`No handler for ${job.kind}`);
   }
@@ -120,4 +135,7 @@ export async function sweep() {
   }
   await escalateWaiting();
   if (Math.random() < 0.02) await prune();
+  // feat/broadcast: due broadcasts, and fresher figures for recent ones.
+  const { sweepBroadcasts } = await import("@/lib/broadcasts");
+  await sweepBroadcasts();
 }

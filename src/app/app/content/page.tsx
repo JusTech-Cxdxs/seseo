@@ -7,6 +7,9 @@ import { ADAPTERS, type ChannelKind } from "@/lib/channels";
 import { formatMoney } from "@/lib/money";
 import { can } from "@/lib/permissions";
 import { addDays, localDay } from "@/lib/time";
+import { ActionForm, Submit } from "@/components/forms";
+import { planContent, repurposeAction, scheduleDraftPost } from "@/lib/actions/distribution";
+import { specialDaysBetween } from "@/lib/content-calendar";
 import { PostForm } from "../_kit/client";
 
 export const metadata = { title: "Posts & schedule" };
@@ -30,6 +33,8 @@ function PostCard({ post, channels, tz, canPublish }: { post: Post; channels: Ma
         {time ? <span className="font-display font-bold">{time}</span> : null}
         <Status s={post.status} />
         {post.mode === "remind" ? <span className="chip bg-ai-soft text-ai">reminder</span> : null}
+        {post.createdBy === "ai" && post.campaign?.startsWith("plan:") ? <span className="chip bg-ai-soft text-ai" data-testid="ai-plan">AI plan</span> : null}
+        {post.campaign?.startsWith("repurpose:") ? <span className="chip bg-ai-soft text-ai">{post.campaign.split(":")[2]} version</span> : null}
         <span className="ml-auto flex flex-wrap gap-1">
           {post.channelIds.map((id) => {
             const ch = channels.get(id);
@@ -71,6 +76,18 @@ function PostCard({ post, channels, tz, canPublish }: { post: Post; channels: Ma
           <form action={publishNow}>
             <input type="hidden" name="id" value={post.id} />
             <button className="btn-primary px-3 py-1 text-xs" data-testid="publish-now">{post.status === "failed" || post.status === "partly_published" ? "Try again now" : "Publish now"}</button>
+          </form>
+        ) : null}
+        {canPublish && post.status === "draft" && post.scheduledAt && post.scheduledAt.getTime() > Date.now() && post.channelIds.length ? (
+          <form action={scheduleDraftPost}>
+            <input type="hidden" name="id" value={post.id} />
+            <button className="btn-primary px-3 py-1 text-xs" data-testid="schedule-draft">Schedule as planned</button>
+          </form>
+        ) : null}
+        {post.caption && !post.campaign?.startsWith("repurpose:") ? (
+          <form action={repurposeAction}>
+            <input type="hidden" name="id" value={post.id} />
+            <button className="btn-ghost px-3 py-1 text-xs" data-testid="repurpose">♻️ Versions for each platform</button>
           </form>
         ) : null}
         {["draft", "scheduled", "failed"].includes(post.status) ? (
@@ -133,6 +150,7 @@ export default async function ContentPage({ searchParams }: { searchParams: Prom
     else upcoming.set(d, [...(upcoming.get(d) ?? []), p]);
   }
   const days = Array.from({ length: 30 }, (_, i) => addDays(today, i));
+  const upcomingDates = specialDaysBetween(today, 45).filter((d) => d.kind !== "salary").slice(0, 4);
 
   return (
     <div className="mx-auto max-w-6xl">
@@ -174,7 +192,34 @@ export default async function ContentPage({ searchParams }: { searchParams: Prom
           ) : null}
         </section>
 
-        <aside>
+        <aside className="space-y-6">
+          <section className="card p-5" aria-labelledby="plan-h" data-testid="plan-card">
+            <h2 id="plan-h" className="text-lg font-bold">✨ Plan my week or month</h2>
+            <p className="mt-1 text-xs text-ink-2">
+              The agent drafts a calendar from your catalogue, best sellers and answers: product, tips, customer love and offers, at the times your customers are online, around Nigerian dates. Drafts only: you review and schedule each one.
+            </p>
+            {upcomingDates.length ? <p className="mt-2 text-xs text-ink-3">Coming up: {upcomingDates.map((d) => `${d.name} (${dayLabel(d.day, today)})`).join(" · ")}</p> : null}
+            <ActionForm action={planContent} className="mt-3 space-y-3">
+              <div className="grid grid-cols-3 gap-2">
+                <div>
+                  <label className="label" htmlFor="plan-span">Plan</label>
+                  <select id="plan-span" name="span" className="input" defaultValue="week">
+                    <option value="week">A week</option>
+                    <option value="month">A month</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="label" htmlFor="plan-start">From</label>
+                  <input id="plan-start" name="start" type="date" min={today} defaultValue={addDays(today, 1)} className="input" />
+                </div>
+                <div>
+                  <label className="label" htmlFor="plan-per">Posts a week</label>
+                  <input id="plan-per" name="postsPerWeek" type="number" min={1} max={7} defaultValue={4} className="input" />
+                </div>
+              </div>
+              <Submit pending="Planning…">Plan it</Submit>
+            </ActionForm>
+          </section>
           <section className="card p-5 lg:sticky lg:top-4" aria-labelledby="new-h">
             <h2 id="new-h" className="mb-3 text-lg font-bold">{editing ? "Edit post" : "New post"}</h2>
             {editing ? <a href="/app/content" className="mb-3 block text-xs text-brand">← New post instead</a> : null}
