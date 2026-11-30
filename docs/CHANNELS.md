@@ -45,8 +45,35 @@ access, which is partner-only and not available in every country.
 
 ## LinkedIn
 
-Company Page posts (Community Management API). LinkedIn does not allow third-party apps to send direct
-messages; capture LinkedIn leads with the website chat, a lead form posting to `/api/v1/events`, or email.
+**What LinkedIn allows, and what it doesn't.** LinkedIn does not let third-party apps send or read member
+direct messages, so there are no LinkedIn DMs in Seseo. Everything else a company Page can do is wired:
+
+| | How |
+|---|---|
+| Connect | **Continue with LinkedIn** (3-legged OAuth). The owner signs in, Seseo lists the Pages they administer (`organizationAcls?q=roleAssignee&role=ADMINISTRATOR`) and, if there are several, asks which to connect. Each Page is one channel (id = organization id, with its vanity name and logo). |
+| Tokens | Sealed. Access tokens last 60 days; where LinkedIn grants a refresh token Seseo renews a week before expiry. Without one, the channel card warns a week ahead and the owner presses Continue with LinkedIn again. |
+| Posting | Posts API as the Page: text, an article link (first `https://` link in the caption), one picture, up to 20 pictures, or a video (Images / Videos API uploads). The post's URN and feed link are saved; LinkedIn 429/5xx are retried by the queue. |
+| Comments | Every 10 minutes Seseo reads new comments on the Page's posts of the last 30 days (`socialActions/{urn}/comments`, a cursor per post) into the inbox. The agent replies **in public** as the Page; as there are no private replies, the reply ends with an invitation to WhatsApp, email or the website. Member names show where LinkedIn lets apps read them, otherwise "LinkedIn member". |
+| Lead Gen Forms | Every 15 minutes (and at once on a lead webhook) responses become customers tagged `linkedin-lead`, with company, job title and other answers as facts, and a follow-up so the agent writes to them on WhatsApp (or email). Page forms are read by default; add ad account ids on the channel card for sponsored forms. |
+| Analytics | Daily: followers, and impressions, clicks, likes, comments and shares for the Page and each recent post, shown on the channel card and under Posts. |
+
+Set-up:
+
+1. Create an app at developer.linkedin.com, associate it with your company Page, and request the
+   **Community Management API** product (scopes `w_organization_social r_organization_social
+   rw_organization_admin r_organization_admin`) plus **Sign In with LinkedIn using OpenID Connect**
+   (`openid profile email`).
+2. Authorized redirect URL: `<APP_URL>/api/oauth/linkedin/callback`. Set `LINKEDIN_CLIENT_ID` and
+   `LINKEDIN_CLIENT_SECRET`. `LINKEDIN_API_VERSION` (YYYYMM) picks LinkedIn's monthly API version; update
+   it about once a year.
+3. Lead forms need LinkedIn's **Lead Sync API** product: add `r_marketing_leadgen_automation` to
+   `LINKEDIN_EXTRA_SCOPES` once approved (asking for a scope the app doesn't have makes sign-in fail).
+   Without it the channel card says LinkedIn refused access and Seseo checks again daily.
+4. Optional lead webhooks: in the app's Webhooks tab use `https://YOUR-SESEO/api/webhooks/linkedin`.
+   LinkedIn's validation challenge is answered automatically, and every notification is checked against
+   `X-LI-Signature` (HMAC-SHA256 of the raw body with the client secret).
+
+Manual set-up (organization id and token under LinkedIn → Connect) still works for testing.
 
 ## Email
 
