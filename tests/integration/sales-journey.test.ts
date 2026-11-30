@@ -107,7 +107,9 @@ describe("a customer buys through website chat (agent on rules, no model key)", 
     const m = await lastOut(conv);
     const slots = (m.meta.buttons as Array<{ id: string }>).filter((b) => b.id.startsWith("slot:"));
     expect(slots.length).toBeGreaterThan(0);
-    await say(A.webKey, v, "That one", slots[0].id);
+    // The latest slot offered: the first can be under two hours away (then no reminder is due), depending on the time of day.
+    const slot = slots.at(-1)!;
+    await say(A.webKey, v, "That one", slot.id);
     expect((await lastOut(conv)).body).toMatch(/phone number/);
     await say(A.webKey, v, "0803 444 5555");
     const reply = await lastOut(conv);
@@ -120,10 +122,10 @@ describe("a customer buys through website chat (agent on rules, no model key)", 
     // The same slot can't be double-booked beyond capacity (2 for test drives).
     const v2 = visitor();
     const c2 = await say(A.webKey, v2, "My name is Joy Ade, 08035550001. Test drive please");
-    await say(A.webKey, v2, "ok", slots[0].id);
+    await say(A.webKey, v2, "ok", slot.id);
     const v3 = visitor();
     const c3 = await say(A.webKey, v3, "My name is Ola Ade, 08035550002. Test drive please");
-    await say(A.webKey, v3, "ok", slots[0].id);
+    await say(A.webKey, v3, "ok", slot.id);
     expect((await lastOut(c2)).body).toMatch(/Booked!/);
     expect((await lastOut(c3)).body).toMatch(/not available/);
   });
