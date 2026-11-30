@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { openShopWithWidget, signIn } from "./helpers";
+import { BASE, openShopWithWidget, signIn } from "./helpers";
 import { resetDemoStock } from "./helpers";
 
 test.beforeAll(resetDemoStock);
@@ -15,9 +15,11 @@ test("a visitor asks on the website chat, buys, pays, and the owner sees it", as
   // The agent answers from the catalogue, with buttons.
   await expect(chat.getByText("₦29,900,000").first()).toBeVisible({ timeout: 30_000 });
   await chat.getByRole("button", { name: "Buy now" }).click();
-  const link = chat.getByText(/http:\/\/localhost:3000\/pay\/PAY-/).first();
+  // Payment links use the app's own address (APP_URL), which is where these tests run.
+  const base = BASE.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&");
+  const link = chat.getByText(new RegExp(`${base}/pay/PAY-`)).first();
   await expect(link).toBeVisible({ timeout: 30_000 });
-  const url = (await link.textContent())!.match(/http:\/\/localhost:3000\/pay\/[A-Z0-9-]+/)![0];
+  const url = (await link.textContent())!.match(new RegExp(`${base}/pay/[A-Z0-9-]+`))![0];
 
   // The customer pays on the test checkout.
   const pay = await context.newPage();
