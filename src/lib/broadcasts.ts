@@ -160,6 +160,8 @@ export async function previewBroadcast(b: Broadcast) {
     if (why) excluded[why] = (excluded[why] ?? 0) + 1;
     else included.push({ contact: c, cost: messageCost(kind, category, normalizePhone(c.phone), table) });
   }
+  // Cheapest first, so a limited budget reaches as many customers as it can.
+  included.sort((a, b) => a.cost - b.cost);
   const byCountry: Record<string, { n: number; micros: number }> = {};
   for (const i of included) {
     const cc = kind === "email" ? "EMAIL" : countryOf(normalizePhone(i.contact.phone));
