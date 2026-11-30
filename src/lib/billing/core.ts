@@ -482,7 +482,7 @@ export async function billingSweep(now = new Date()) {
       and b.current_period_end <= ${now}
       and not exists (select 1 from platform_invoices i where i.account_id = b.account_id and i.kind = 'subscription' and i.period_start = b.current_period_end and i.status <> 'void')
     limit 200`);
-  for (const r of due.rows) await renew(r.account_id, now);
+  for (const r of due.rows) await renew(r.account_id);
 
   // Saved-card charges: renewals and instalments that are due, once a day, up to four tries.
   const charge = await db.execute<{ id: string }>(sql`
@@ -514,7 +514,7 @@ export async function billingSweep(now = new Date()) {
   await usageNotices(now);
 }
 
-async function renew(accountId: string, now: Date) {
+async function renew(accountId: string) {
   const b = await ensureBilling(accountId);
   if (!b.currentPeriodEnd) return;
   const plan = b.pendingPlan && SUB_PLANS.includes(b.pendingPlan) ? b.pendingPlan : b.plan;
@@ -605,7 +605,7 @@ export async function handlePlatformEvent(ev: PaystackEvent, verify: (ref: strin
       if (!inv && tx.customer?.customer_code) {
         const [b] = await db.select().from(schema.accountBilling).where(eq(schema.accountBilling.paystackCustomer, tx.customer.customer_code));
         if (b) {
-          if (!(await db.select().from(schema.platformInvoices).where(and(eq(schema.platformInvoices.accountId, b.accountId), eq(schema.platformInvoices.kind, "subscription"), eq(schema.platformInvoices.status, "open")))).length) await renew(b.accountId, now);
+          if (!(await db.select().from(schema.platformInvoices).where(and(eq(schema.platformInvoices.accountId, b.accountId), eq(schema.platformInvoices.kind, "subscription"), eq(schema.platformInvoices.status, "open")))).length) await renew(b.accountId);
           [inv] = await db
             .select()
             .from(schema.platformInvoices)

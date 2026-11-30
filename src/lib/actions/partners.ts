@@ -8,6 +8,8 @@ import { z } from "zod";
 import { db, schema } from "@/db";
 import { currentUser, findUserByEmail, hashPassword, passwordProblem, startSession } from "@/lib/auth";
 import { clientKey, looksLikeSpam, rateLimit } from "@/lib/guard";
+import { audit } from "@/lib/audit";
+import { ASSET_LIMITS, PartnerError, removeAsset, requestPayout, saveAsset } from "@/lib/billing/partners";
 import { parseMoney } from "@/lib/money";
 import { slugify } from "@/lib/refs";
 import type { FormState } from "./auth";
@@ -50,29 +52,83 @@ async function myPartner() {
   return p;
 }
 
+export type PartnerPage = {
+  brand?: string;
+  headline?: string;
+  about?: string;
+  color?: string;
+  accent?: string;
+  logo?: string;
+  whatsapp?: string;
+  cta?: string;
+  testimonials?: Array<{ quote: string; name: string; company?: string }>;
+};
+
+const hex = (v: FormDataEntryValue | null, d: string) => (/^#[0-9a-f]{6}$/i.test(String(v ?? "")) ? String(v) : d);
+
+/** The page builder: brand, words, colours, WhatsApp, testimonials, markup. Images are uploaded separately. */
 export async function savePartnerPage(_: FormState, form: FormData): Promise<FormState> {
   const p = await myPartner();
-  const color = String(form.get("color") ?? "#1D4ED8");
   const logo = String(form.get("logo") ?? "").trim();
-  if (logo && !/^https:\/\//.test(logo)) return { error: "The logo must be an https:// link." };
-  const markup = Math.max(0, Math.min(200, Number(form.get("markup") ?? 0)));
-  await db
-    .update(schema.partners)
-    .set({
-      page: {
-        brand: String(form.get("brand") ?? "").slice(0, 80),
-        headline: String(form.get("headline") ?? "").slice(0, 160),
-        about: String(form.get("about") ?? "").slice(0, 800),
-        color: /^#[0-9a-f]{6}$/i.test(color) ? color : "#1D4ED8",
-        logo: logo || undefined,
-        whatsapp: String(form.get("whatsapp") ?? "").slice(0, 30),
-      },
-      markupPercent: markup,
-    })
-    .where(eq(schema.partners.id, p.id));
+  if (logo && !/^https:\/\//.test(logo)) return { error: "The logo link must start with https://, or upload the file instead." };
+  const markup = Math.max(0, Math.min(200, Math.round(Number(form.get("markup") ?? 0)) || 0));
+  const whatsapp = String(form.get("whatsapp") ?? "").replace(/[^\d+]/g, "").slice(0, 20);
+  const testimonials = [0, 1, 2]
+    .map((i) => ({ quote: String(form.get(`t${i}_quote`) ?? "").trim().slice(0, 400), name: String(form.get(`t${i}_name`) ?? "").trim().slice(0, 80), company: String(form.get(`t${i}_company`) ?? "").trim().slice(0, 80) || undefined }))
+    .filter((t) => t.quote && t.name);
+  if (testimonials.some((t) => looksLikeSpam(t.quote))) return { error: "Please remove links from the testimonials." };
+  const page: PartnerPage = {
+    brand: String(form.get("brand") ?? "").trim().slice(0, 80),
+    headline: String(form.get("headline") ?? "").trim().slice(0, 160),
+    about: String(form.get("about") ?? "").trim().slice(0, 800),
+    color: hex(form.get("color"), "#1D4ED8"),
+    accent: hex(form.get("accent"), "#F59E0B"),
+    logo: logo || undefined,
+    whatsapp,
+    cta: String(form.get("cta") ?? "").trim().slice(0, 40) || undefined,
+    testimonials,
+  };
+  await db.update(schema.partners).set({ page, markupPercent: markup }).where(eq(schema.partners.id, p.id));
   revalidatePath("/partners/dashboard");
   revalidatePath(`/p/${p.slug}`);
   return { ok: "Saved. Your page is live." };
+}
+
+/** Logo or hero image, stored in the database and served from /p/<slug>/<kind>. */
+export async function uploadPartnerImage(_: FormState, form: FormData): Promise<FormState> {
+  const p = await myPartner();
+  const kind = form.get("kind") === "hero" ? "hero" : "logo";
+  const file = form.get("file");
+  if (!(file instanceof File) || !file.size) return { error: "Choose an image file." };
+  if (file.size > ASSET_LIMITS[kind]) return { error: `The image must be ${Math.round(ASSET_LIMITS[kind] / 1024)} KB or smaller.` };
+  try {
+    await saveAsset(p.id, kind, Buffer.from(await file.arrayBuffer()));
+  } catch (e) {
+    return { error: e instanceof PartnerError ? e.message : "That image could not be saved." };
+  }
+  revalidatePath("/partners/dashboard");
+  revalidatePath(`/p/${p.slug}`);
+  return { ok: kind === "logo" ? "Logo uploaded." : "Hero image uploaded." };
+}
+
+export async function removePartnerImage(form: FormData) {
+  const p = await myPartner();
+  await removeAsset(p.id, form.get("kind") === "hero" ? "hero" : "logo");
+  revalidatePath("/partners/dashboard");
+  revalidatePath(`/p/${p.slug}`);
+}
+
+export async function requestPartnerPayout(_: FormState, form: FormData): Promise<FormState> {
+  const p = await myPartner();
+  if (!(await rateLimit(`payout:${p.id}`, 5, 3600_000))) return { error: "Too many attempts; try later." };
+  try {
+    const payout = await requestPayout(p.id, { bank: String(form.get("bank") ?? ""), accountNumber: String(form.get("accountNumber") ?? ""), accountName: String(form.get("accountName") ?? "") });
+    await audit({ actor: p.userId ?? p.id, action: "partner.payout_request", target: payout.id, detail: { amount: payout.amount } });
+  } catch (e) {
+    return { error: e instanceof PartnerError ? e.message : "The payout request could not be saved." };
+  }
+  revalidatePath("/partners/dashboard");
+  return { ok: "Payout requested. We'll pay it to your bank after review, usually within 3 working days." };
 }
 
 export async function updateLead(form: FormData) {
@@ -83,7 +139,8 @@ export async function updateLead(form: FormData) {
   const value = parseMoney(String(form.get("dealValue") ?? "")) ?? null;
   await db
     .update(schema.partnerLeads)
-    .set({ status, dealValue: value, commission: value !== null && status === "won" ? Math.round((value * p.commissionPercent) / 100) : null })
+    // Pipeline notes only: real commission is recorded automatically when a referred account pays Seseo.
+    .set({ status, dealValue: value })
     .where(and(eq(schema.partnerLeads.id, id), eq(schema.partnerLeads.partnerId, p.id)));
   revalidatePath("/partners/dashboard");
 }
