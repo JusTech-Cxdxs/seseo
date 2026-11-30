@@ -1,69 +1,55 @@
 # Progress
 
-## Summary (latest: 2026-11-29)
+## Summary (latest: 2026-11-30)
 
-**Built.** All eight steps of the build order are done, tested and pushed to `claude/sales-robot-repo-setup-mfxgzv`. Nothing is on `main`.
+**Everything from the original recording is now built**, on top of the eight-step build order. It was built by seven parallel workers, then merged, re-tested together and pushed to `claude/sales-robot-repo-setup-mfxgzv`. Nothing is on `main`.
 
-1. **Unified inbox** for WhatsApp, Instagram and Facebook:
-   - WhatsApp per-message costs tracked per client, plus a monthly budget per client.
-   - Instagram and Facebook sender names are fetched automatically.
-   - Photos, voice notes and documents show in the thread.
-   - Templates can be sent when the 24-hour window is closed; chats can be assigned; "Mine" and "To approve" filters.
-2. **AI replies:**
-   - **Approval mode** (auto / approve sales / approve everything); new clients start on approve sales.
-   - Drafts can be edited, and the agent learns from the edits; discarded drafts undo their payment link or booking.
-   - Hand-over to a person, with an alert to the owner when a customer has waited too long.
-   - A **business-scope guard** for WhatsApp's ban on general-purpose AI.
-3. **Payments:**
-   - Paystack and Flutterwave payments are double-checked with the provider before being marked paid; wrong currency or a short payment goes to a person.
-   - Bank-transfer receipts sent on WhatsApp are filed for a person to check.
-4. **Customer memory:** running summaries and one-click merging of duplicate customers.
-5. **Morning brief:**
-   - One combined brief per owner, even with several businesses.
-   - It now goes through WhatsApp's template rules, and is sent free when the owner has messaged the business that day.
-   - WhatsApp charges are included.
-6. **Bookings linked to EJO:**
-   - Bookings are emailed with a calendar invite to EJO's service mailbox.
-   - EJO, or any system, can confirm, move or cancel through the API, and the customer is told.
-   - Customers can reschedule or cancel by chatting.
-   - EJO's service-due reminders and job-card moments reach Seseo (opt-in).
-7. **Scheduled posting:** Instagram carousels and Reels (waiting for Meta to process videos), editing, "posted by hand" after a reminder, and a daily cap.
-8. **TikTok:**
-   - "Continue with TikTok", with tokens refreshed automatically.
-   - Creator info is checked before each post, as TikTok requires; videos and photo posts are supported, and their status is followed until TikTok confirms them.
-   - TikTok messages are beta.
+| From the recording | Where |
+|---|---|
+| All chats (WhatsApp, Instagram, Facebook, TikTok, **LinkedIn**, email, website) in one dashboard, answered by the agent | Inbox; LinkedIn comments and lead forms (`docs/CHANNELS.md`) |
+| Sells, sends payment links, collects money without you being active | Payments + **personal account numbers that match transfers by themselves**, **instalment reminders and card auto-debit**, refunds, receipts (`docs/PAYMENTS.md`) |
+| Knows every customer (birthday, preferences) and when to call a person | Customer memory, summaries, merging; hand-over and approval mode |
+| Money brief every morning / how the business is performing | Money brief + **Performance dashboard** with funnel, agent speed, channels, products, CSV (`/app/performance`) |
+| Running ads with your AI agent, retargeting people who paid | **Meta ads engine**: WhatsApp-click campaigns, buyer and lookalike audiences, AI copy, approval before spend, spend cap, ROAS (`docs/ADS.md`) |
+| Distribution: scheduled posts, reminders | Posting + **broadcasts** (consent, cost, budget) + **AI content calendar** with Nigerian dates (`docs/DISTRIBUTION.md`) |
+| Real-time, web or "the application itself", premium mascot with movements, splash of blue | **Live inbox**, installable **phone app with push alerts**, **animated Seso**, new brighter blue, **getting-started guide** (`docs/REALTIME_AND_APP.md`) |
+| Selling for ₦2.5m outright or in instalments, 1-month pilot | **Seseo billing**: plans, licence with instalments, pilot, invoices with VAT, plan limits (`docs/BILLING.md`) |
+| Resellers: upload logo, add your own price on top, earn up to ₦1m commission | **Partner programme**: logo upload, page builder, automatic commission with cap, payouts; **JusTech admin console** at `/admin` |
+| Voice notes (common in Nigeria) | **Voice-note transcription** (any Whisper-style provider) |
 
-**Also added:**
-- "Continue with Facebook" connects Pages and their Instagram accounts and subscribes them to webhooks.
-- Fixed four bugs that showed up in testing:
-  - the website chat showed unapproved drafts to customers;
-  - the dashboard could open the wrong business;
-  - the agent offered "Buy now" on out-of-stock items;
-  - two copies of a first message arriving at once created duplicate customers.
-- Next.js upgraded to 15.5.29; production dependencies have 0 known vulnerabilities.
+**Checks on the merged code (all passing):** typecheck, lint, migrations in sync, **269 unit and integration tests** on real PostgreSQL, **22 browser tests** on the production build.
 
-**Checks (all passing):** typecheck, lint, migrations in sync, 102 unit and integration tests on real PostgreSQL (15 files), and 12 browser tests on the production build.
+**Bugs fixed during the merge:**
+- short-notice bookings got no reminder;
+- follow-ups read "reminder about about…";
+- a browser test could pick the wrong chat.
 
-**What's left:**
-- Ads and LinkedIn (deferred, as you asked).
-- One-click WhatsApp connection (needs Meta Tech Provider status).
-- TikTok messages: they need TikTok partner access.
-- Voice-note transcription, Paystack dedicated accounts, broadcasts (see `docs/ROADMAP.md`).
-- A rare React hydration warning on `/app/customers` (no visible effect).
+**What I need from you:** `DECISIONS.md` now has 26 entries. The new ones (#17 to #26) cover:
+- LinkedIn approval;
+- dashboard definitions;
+- broadcast rules;
+- the voice provider;
+- ad consent and approval;
+- VAT on ₦2.5m and when the licence is paid;
+- commission rules;
+- phone-alert keys;
+- account numbers;
+- instalments.
 
-**What I need from you:** the decisions are in `DECISIONS.md`. Most urgent:
-- **#2:** confirm the WhatsApp rate card for Nigeria (or set `WHATSAPP_RATES_JSON`).
-- **#4:** whether to pass WhatsApp charges to clients at cost or with a margin.
-- **#9:** confirm the email-to-EJO-support route for bookings, or ask for a direct EJO endpoint.
-- **#12 and #14:** register the TikTok app and pass its audit; start Meta Tech Provider onboarding.
+Accounts and keys for live use:
+- Meta: the app with `ads_management` Advanced Access, plus WhatsApp templates;
+- TikTok: the app and its audit;
+- LinkedIn: the app plus the Lead Sync product;
+- Paystack: Seseo's own key plus each client's keys;
+- a transcription provider;
+- VAPID keys;
+- an Anthropic key;
+- SMTP.
 
-Accounts and keys needed for live use:
-- a Meta app: `META_APP_ID`, `META_APP_SECRET`, `META_VERIFY_TOKEN`;
-- approved WhatsApp templates: `money_brief`, `first_contact`, `booking_reminder`, `payment_reminder`, `follow_up`, `booking_update`;
-- a TikTok developer app: `TIKTOK_CLIENT_KEY`, `TIKTOK_CLIENT_SECRET`;
-- each client's Paystack/Flutterwave keys;
-- an `ANTHROPIC_API_KEY`;
-- SMTP settings.
+**Not built:**
+- one-click WhatsApp connection (needs Meta Tech Provider status);
+- TikTok direct messages (partner access);
+- the separate "edit video by chatting" product from the end of the recording, which is a different product from Seseo.
 
 ---
 
