@@ -108,3 +108,4 @@ Work in progress and open questions: [PROGRESS.md](PROGRESS.md) and [DECISIONS.m
 - [docs/CHANNELS.md](docs/CHANNELS.md): connecting WhatsApp, Instagram, Facebook, TikTok, LinkedIn, email, Telegram, SMS
 - [docs/SECURITY.md](docs/SECURITY.md): threat model, controls, NDPA
 - [docs/SCALING.md](docs/SCALING.md): load balancing, workers, database, limits
+- [docs/DISTRIBUTION.md](docs/DISTRIBUTION.md): broadcasts, the AI content calendar, voice notes
