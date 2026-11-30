@@ -170,7 +170,7 @@ export default async function AdsPage() {
                 <li key={a.id} className="rounded-xl border border-line p-3">
                   <span className="block font-semibold">{a.name}</span>
                   <span className="block text-xs text-ink-3">
-                    {a.kind === "lookalike" ? `from ${a.uploaded} buyers` : `${a.uploaded} people sent`} · {a.syncedAt ? `updated ${a.syncedAt.toLocaleDateString("en-NG", { day: "numeric", month: "short" })}` : "not sent yet"} · <Status s={a.status} />
+                    {a.kind === "lookalike" ? `from ${a.uploaded} buyer${a.uploaded === 1 ? "" : "s"}` : `${a.uploaded} ${a.uploaded === 1 ? "person" : "people"} sent`} · {a.syncedAt ? `updated ${a.syncedAt.toLocaleDateString("en-NG", { day: "numeric", month: "short" })}` : "not sent yet"} · <Status s={a.status} />
                   </span>
                   {a.lastError ? <span className="mt-1 block text-xs text-bad">{a.lastError}</span> : null}
                 </li>
