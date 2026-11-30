@@ -5,7 +5,6 @@ import { and, eq, isNull, sql } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { db, schema } from "@/db";
-import { draftCreative, launchCampaign } from "@/lib/ads";
 import { runAgent } from "@/lib/agent/engine";
 import { playbookSchema } from "@/lib/agent/playbook";
 import { chat, llmAvailable, textOf } from "@/lib/ai/llm";
@@ -13,7 +12,6 @@ import { issueKey } from "@/lib/api-auth";
 import { audit } from "@/lib/audit";
 import { authorize, checkPassword, findUserByEmail, hashPassword, passwordProblem, startSession } from "@/lib/auth";
 import { ADAPTERS, CHANNEL_KINDS, contextOf, type ChannelKind } from "@/lib/channels";
-import { platformFetch } from "@/lib/channels/http";
 import { handleInbound } from "@/lib/conversations";
 import { env } from "@/lib/env";
 import { EVENT_TYPES } from "@/lib/events";
@@ -730,66 +728,7 @@ export async function deleteSegment(form: FormData) {
   revalidatePath("/app/ads");
 }
 
-export async function createCampaign(_: FormState, form: FormData): Promise<FormState> {
-  return guard(async () => {
-    const ws = await authorize("ads.edit");
-    const name = str(form, "name", 120);
-    if (!name) return { error: "Name the campaign." };
-    const objective = ["messages", "retarget", "traffic"].includes(str(form, "objective")) ? str(form, "objective") : "messages";
-    const dailyBudget = parseMoney(str(form, "dailyBudget", 40));
-    if (!dailyBudget) return { error: "Type a daily budget in naira, like 5000." };
-    const productId = str(form, "productId", 60) || null;
-    const segmentId = str(form, "segmentId", 60) || null;
-    if (productId) {
-      const [p] = await db.select({ id: schema.products.id }).from(schema.products).where(and(eq(schema.products.id, productId), eq(schema.products.businessId, ws.business.id)));
-      if (!p) return { error: "That product was not found." };
-    }
-    if (segmentId) {
-      const [s] = await db.select({ id: schema.segments.id }).from(schema.segments).where(and(eq(schema.segments.id, segmentId), eq(schema.segments.businessId, ws.business.id)));
-      if (!s) return { error: "That customer group was not found." };
-    }
-    if (objective === "retarget" && !segmentId) return { error: "Retargeting needs a customer group." };
-    const creative = await draftCreative(ws.business.id, productId, objective);
-    await db.insert(schema.adCampaigns).values({ businessId: ws.business.id, name, objective, productId, segmentId, dailyBudget, currency: ws.business.currency, creative, status: "awaiting_approval" });
-    await audit({ businessId: ws.business.id, actor: ws.user.id, action: "ads.campaign.create", detail: { name, dailyBudget } });
-    revalidatePath("/app/ads");
-    return { ok: "Drafted. Check the wording below, then a person with approval rights can launch it." };
-  });
-}
-
-export async function approveCampaign(_: FormState, form: FormData): Promise<FormState> {
-  return guard(async () => {
-    const ws = await authorize("ads.approve");
-    const id = str(form, "id", 60);
-    const [c] = await db.select().from(schema.adCampaigns).where(and(eq(schema.adCampaigns.id, id), eq(schema.adCampaigns.businessId, ws.business.id)));
-    if (!c) return { error: "Campaign not found." };
-    if (c.status === "active") return { error: "It is already running." };
-    try {
-      await launchCampaign(c.id, ws.user.id);
-    } catch (e) {
-      await db.update(schema.adCampaigns).set({ status: "error" }).where(eq(schema.adCampaigns.id, c.id));
-      revalidatePath("/app/ads");
-      return { error: `Could not launch: ${msg(e)}` };
-    }
-    await audit({ accountId: ws.account.id, businessId: ws.business.id, actor: ws.user.id, action: "ads.campaign.approve", target: c.id, detail: { dailyBudget: c.dailyBudget } });
-    revalidatePath("/app/ads");
-    return { ok: "Approved and launched." };
-  });
-}
-
-export async function pauseCampaign(form: FormData) {
-  const ws = await authorize("ads.edit");
-  const [c] = await db.select().from(schema.adCampaigns).where(and(eq(schema.adCampaigns.id, str(form, "id", 60)), eq(schema.adCampaigns.businessId, ws.business.id)));
-  if (!c) return;
-  const campaignId = (c.externalIds as { campaignId?: string }).campaignId;
-  const token = businessKeys(ws.business).metaAdsToken;
-  if (campaignId) {
-    await platformFetch(`https://graph.facebook.com/${env.graphVersion}/${campaignId}`, { body: { status: "PAUSED" }, headers: { authorization: `Bearer ${token ?? ""}` } }).catch((e) => console.error("[ads.pause]", e));
-  }
-  await db.update(schema.adCampaigns).set({ status: "paused" }).where(eq(schema.adCampaigns.id, c.id));
-  await audit({ businessId: ws.business.id, actor: ws.user.id, action: "ads.campaign.pause", target: c.id });
-  revalidatePath("/app/ads");
-}
+// Campaign actions live in lib/actions/ads.ts.
 
 // ---------------------------------------------------------------- team
 
@@ -944,7 +883,7 @@ export async function saveBrief(_: FormState, form: FormData): Promise<FormState
   });
 }
 
-const KEY_FIELDS = ["paystackSecret", "flutterwaveSecret", "flutterwaveHash", "metaAdsToken", "metaAdAccountId", "metaDatasetId"] as const;
+const KEY_FIELDS = ["paystackSecret", "flutterwaveSecret", "flutterwaveHash", "metaAdsToken", "metaAdAccountId", "metaDatasetId", "metaPageId", "whatsappNumber"] as const;
 
 /** Payment and ads keys, sealed. A blank field keeps the saved value; tick "remove" to clear one. */
 export async function saveKeys(_: FormState, form: FormData): Promise<FormState> {
@@ -960,7 +899,12 @@ export async function saveKeys(_: FormState, form: FormData): Promise<FormState>
       } else if (v) {
         if (k === "paystackSecret" && !/^sk_(live|test)_/.test(v)) return { error: "A Paystack secret key starts with sk_live_ or sk_test_." };
         if (k === "flutterwaveSecret" && !/^FLWSECK/.test(v)) return { error: "A Flutterwave secret key starts with FLWSECK." };
-        keys[k] = k === "metaAdAccountId" ? v.replace(/^act_/, "") : v;
+        if ((k === "metaAdAccountId" || k === "metaPageId" || k === "metaDatasetId") && !/^(act_)?\d{5,25}$/.test(v)) return { error: "Meta ids are numbers only, like 1234567890." };
+        if (k === "whatsappNumber") {
+          const n = normalizePhone(v);
+          if (!n) return { error: "That WhatsApp number doesn't look right. Use the form 0803 123 4567 or +234…" };
+          keys[k] = n;
+        } else keys[k] = k === "metaAdAccountId" ? v.replace(/^act_/, "") : v;
         changed.push(k);
       }
     }

@@ -1,6 +1,7 @@
 import { and, eq, sql } from "drizzle-orm";
 import { db, schema } from "@/db";
 import { chat, llmAvailable, textOf } from "@/lib/ai/llm";
+import { adDay } from "@/lib/meta-ads/insights";
 import { formatMoney } from "@/lib/money";
 import { toNaira, usd } from "@/lib/whatsapp-costs";
 import { addDays, localDay, zonedToUtc } from "@/lib/time";
@@ -33,8 +34,11 @@ export type BriefFigures = {
   birthdaysToday: string[];
   followUpsDue: number;
   postsToday: number;
+  /** Yesterday's ad spend (Meta insights), chats started by ads, and paid sales Seseo traced to ads. */
   adSpend: number;
   adRevenue: number;
+  adConversations?: number;
+  adOrders?: number;
   slowestReplyMin: number | null;
   /** WhatsApp charges so far this month, in USD micro-units (lib/whatsapp-costs.ts). */
   whatsappCostMicros: number;
@@ -93,7 +97,7 @@ export async function briefFigures(businessId: string, now = new Date()): Promis
     .limit(20);
   const [fu] = await q<{ n: number }>(sql`select count(*)::int as n from follow_ups where business_id = ${businessId} and status = 'pending' and due_at < ${tomorrow}`);
   const [postsToday] = await q<{ n: number }>(sql`select count(*)::int as n from posts where business_id = ${businessId} and scheduled_at >= ${to} and scheduled_at < ${tomorrow}`);
-  const [ads] = await q<{ spend: number; revenue: number }>(sql`select coalesce(sum((stats->>'spend')::bigint),0)::bigint as spend, coalesce(sum((stats->>'revenue')::bigint),0)::bigint as revenue from ad_campaigns where business_id = ${businessId} and status = 'active'`);
+  const ads = await adDay(businessId, day, tz);
   const [slow] = await q<{ m: number | null }>(sql`
     select max(extract(epoch from (r.created_at - i.created_at)) / 60)::int as m
     from messages i join lateral (select created_at from messages o where o.conversation_id = i.conversation_id and o.direction = 'out' and o.created_at > i.created_at order by created_at limit 1) r on true
@@ -125,8 +129,10 @@ export async function briefFigures(businessId: string, now = new Date()): Promis
     birthdaysToday: bdays.map((b) => b.name ?? "A customer"),
     followUpsDue: n(fu?.n),
     postsToday: n(postsToday?.n),
-    adSpend: n(ads?.spend),
-    adRevenue: n(ads?.revenue),
+    adSpend: ads.spend,
+    adRevenue: ads.revenue,
+    adConversations: ads.conversations,
+    adOrders: ads.orders,
     slowestReplyMin: slow?.m === null || slow?.m === undefined ? null : n(slow.m),
     whatsappCostMicros: n(wa?.c),
   };
@@ -153,7 +159,11 @@ export function briefText(f: BriefFigures, businessName: string) {
   if (f.noShows) lines.push(`🚫 ${f.noShows} no-show${f.noShows === 1 ? "" : "s"} yesterday; the agent will offer them a new time.`);
   if (f.birthdaysToday.length) lines.push(`🎂 Birthdays today: ${f.birthdaysToday.slice(0, 5).join(", ")}${f.birthdaysToday.length > 5 ? ` and ${f.birthdaysToday.length - 5} more` : ""}.`);
   if (f.postsToday) lines.push(`📲 ${f.postsToday} post${f.postsToday === 1 ? "" : "s"} scheduled today.`);
-  if (f.adSpend) lines.push(`📈 Ads: ${m(f.adSpend)} spent, ${m(f.adRevenue)} in sales traced to them.`);
+  if (f.adSpend || f.adRevenue) {
+    const roas = f.adSpend ? ` (return ${(f.adRevenue / f.adSpend).toFixed(1)}× what you spent)` : "";
+    const chats = f.adConversations ? `, ${f.adConversations} chat${f.adConversations === 1 ? "" : "s"} started` : "";
+    lines.push(`📈 Ads: ${m(f.adSpend)} spent${chats}; ${m(f.adRevenue)} paid from ${f.adOrders ?? 0} sale${f.adOrders === 1 ? "" : "s"} traced to ads${roas}.`);
+  }
   if (f.whatsappCostMicros > 0) lines.push(`🧾 WhatsApp charges this month so far: about ${m(toNaira(f.whatsappCostMicros / 1_000_000))} (${usd(f.whatsappCostMicros)}).`);
   if (f.slowestReplyMin !== null && f.slowestReplyMin > 30) lines.push(`🐢 Slowest reply yesterday took ${f.slowestReplyMin} minutes.`);
   return lines.join("\n");

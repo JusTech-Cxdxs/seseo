@@ -64,6 +64,16 @@ export async function runJob(job: ClaimedJob) {
     case "conversion.send":
       await sendConversion(String(p.orderId));
       return;
+    case "ads.sync": {
+      const { syncAds } = await import("@/lib/meta-ads/insights");
+      await syncAds(String(p.businessId));
+      return;
+    }
+    case "ads.audience": {
+      const { refreshAudience } = await import("@/lib/meta-ads/audiences");
+      await refreshAudience(String(p.audienceId));
+      return;
+    }
     case "post.tiktok": {
       // Follow a TikTok post until TikTok has published it (about every 30 s, for up to 30 minutes).
       const { followTikTokPost, applyPublishResult } = await import("@/lib/channels/tiktok");
@@ -120,4 +130,9 @@ export async function sweep() {
   }
   await escalateWaiting();
   if (Math.random() < 0.02) await prune();
+  // Ads: results every 3 hours per business; the buyers audience once a week.
+  const { businessesToSync } = await import("@/lib/ads");
+  for (const b of await businessesToSync()) await enqueue("ads.sync", { businessId: b }, { businessId: b, dedupeKey: `ads.sync:${b}` });
+  const { staleBuyerAudiences } = await import("@/lib/meta-ads/audiences");
+  for (const a of await staleBuyerAudiences()) await enqueue("ads.audience", { audienceId: a.id }, { businessId: a.businessId, dedupeKey: `ads.audience:${a.id}` });
 }
