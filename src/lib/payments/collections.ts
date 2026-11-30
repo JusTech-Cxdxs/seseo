@@ -80,21 +80,24 @@ export async function applyCredit(orderId: string, max?: number) {
 type PaystackAuth = { authorization_code?: string; reusable?: boolean; signature?: string; last4?: string; bank?: string; brand?: string; card_type?: string; exp_month?: string; exp_year?: string; channel?: string };
 
 /**
- * After a verified Paystack card payment: keep the reusable authorization (sealed), and if the order still has
- * instalments, ask the customer whether to charge that card automatically on each due date.
+ * After a verified Paystack card payment on an order that still has instalments: keep the reusable authorization
+ * (sealed) and ask the customer whether to charge that card automatically on each due date. Cards from one-off
+ * payments are not kept.
  */
 export async function rememberCard(businessId: string, contactId: string, raw: Record<string, unknown>, order: typeof schema.orders.$inferSelect | null) {
   const a = (raw.authorization ?? {}) as PaystackAuth;
   const email = String((raw.customer as { email?: string } | undefined)?.email ?? "");
   if (a.channel !== "card" || !a.reusable || !a.authorization_code || !email) return null;
+  // Keep a card only when it could be used: auto-debit is offered and the order still has instalments to pay.
+  const settings = await collectionSettings(businessId);
+  if (!settings.autoDebit || !order || order.status === "paid" || !order.schedule.length) return null;
   const signature = a.signature ?? `${a.last4}-${a.exp_month}-${a.exp_year}-${a.bank}`;
   const [card] = await db
     .insert(schema.cardAuthorizations)
     .values({ businessId, contactId, authorization: seal(a.authorization_code), signature, email, last4: a.last4 ?? null, bank: a.bank ?? null, brand: (a.brand ?? a.card_type ?? null)?.trim() ?? null, expMonth: a.exp_month ?? null, expYear: a.exp_year ?? null, reusable: true })
     .onConflictDoUpdate({ target: [schema.cardAuthorizations.businessId, schema.cardAuthorizations.contactId, schema.cardAuthorizations.signature], set: { authorization: seal(a.authorization_code), email, status: "active", reusable: true } })
     .returning();
-  const settings = await collectionSettings(businessId);
-  if (!settings.autoDebit || !order || order.status === "paid" || !order.schedule.length || card.consentAt) return card;
+  if (card.consentAt) return card;
   const next = nextInstalment(order.schedule);
   const convId = order.conversationId ?? (await latestDm(businessId, contactId));
   if (next && convId) {

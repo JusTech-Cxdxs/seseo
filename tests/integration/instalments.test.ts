@@ -222,6 +222,20 @@ describe("card auto-debit", () => {
     expect(calls.filter((c) => c.url.includes("charge_authorization"))).toHaveLength(1);
   });
 
+  it("does not keep the card from a one-off payment", async () => {
+    const conv = await say(waId, phone(), "Hello");
+    const contactId = await contactOf(conv);
+    const order = await createOrder({ businessId: biz, contactId, conversationId: conv, items: [{ productId, qty: 1 }], createdBy: "human" });
+    const verify: Record<string, { amount: number }> = {};
+    paystackCards({ verify });
+    const { payment } = await paymentLink({ businessId: biz, orderReference: order.reference, by: "human" });
+    verify[payment.reference] = { amount: 50_000_00 };
+    await paystackEvent(biz, "charge.success", { reference: payment.reference });
+    const [o] = await db.select().from(schema.orders).where(eq(schema.orders.id, order.id));
+    expect(o.status).toBe("paid");
+    expect(await db.select().from(schema.cardAuthorizations).where(eq(schema.cardAuthorizations.contactId, contactId))).toHaveLength(0);
+  });
+
   it("retries a failed charge tomorrow, then succeeds; the customer gets a link meanwhile", async () => {
     const { order, contactId, conv } = await plan();
     await consentedCard(contactId);
