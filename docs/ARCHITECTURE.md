@@ -31,7 +31,8 @@
 ## The agent's tools
 
 `search_catalogue`, `search_knowledge`, `remember_fact`, `update_customer`, `check_availability`, `book`,
-`create_order`, `send_payment_link`, `bank_transfer_details`, `schedule_follow_up`, `set_marketing_consent`,
+`create_order`, `send_payment_link`, `bank_transfer_details`, `pay_by_transfer`, `my_balance`, `request_reschedule`,
+`auto_debit`, `schedule_follow_up`, `set_marketing_consent`,
 `handoff_to_human`. Each runs inside the chat's business and customer; the model cannot name another.
 Rules are enforced in the tool (discount caps, floor prices, instalment limits, approval thresholds,
 booking capacity), not in the prompt.
@@ -44,7 +45,8 @@ by a server-to-server verify call; the amount is taken from the provider, never 
 `markPaid` is idempotent and transactional: payment, order balance and instalments, stock, the customer's
 lifetime value and stage, then a thank-you, an after-sale follow-up, an `order.paid` event, and a
 Conversions API event when the chat came from a Click-to-WhatsApp ad. Bank transfers are stored as
-`pending_review` with the receipt; only a person confirms them.
+`pending_review` with the receipt; only a person confirms them. Personal account numbers, instalment collections,
+auto-debit, refunds and receipts: [PAYMENTS.md](PAYMENTS.md).
 
 ## Background work
 

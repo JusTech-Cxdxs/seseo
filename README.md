@@ -104,6 +104,7 @@ Work in progress and open questions: [PROGRESS.md](PROGRESS.md) and [DECISIONS.m
 
 - [docs/RESEARCH.md](docs/RESEARCH.md): market, competitors, platform limits, Nigerian context, differentiators
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): how a message travels, the agent loop, data model
+- [docs/PAYMENTS.md](docs/PAYMENTS.md): personal account numbers, instalment reminders, card auto-debit, refunds, receipts
 - [docs/INTEGRATIONS.md](docs/INTEGRATIONS.md): API, webhooks, EJO 100 and the dealership websites
 - [docs/CHANNELS.md](docs/CHANNELS.md): connecting WhatsApp, Instagram, Facebook, TikTok, LinkedIn, email, Telegram, SMS
 - [docs/SECURITY.md](docs/SECURITY.md): threat model, controls, NDPA

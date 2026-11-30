@@ -34,7 +34,9 @@ export type JobKind =
   | "ads.audience"
   | "sweep"
   | "billing.sweep"
-  | "push.send";
+  | "push.send"
+  | "collections.run"
+  | "autodebit.charge";
 
 export type EnqueueOpts = {
   businessId?: string | null;

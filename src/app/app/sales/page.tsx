@@ -4,6 +4,9 @@ import { db, schema } from "@/db";
 import { ActionForm, Submit } from "@/components/forms";
 import { Empty, Money, PageHeader, Stat, Status } from "@/components/ui";
 import { confirmTransfer, newOrder, rejectTransfer, sendPaymentLink } from "@/lib/actions/crm";
+import { refundAction } from "@/lib/actions/payments";
+import { receiptUrl } from "@/lib/payments/receipts";
+import { InstalmentBook } from "./instalments";
 import { requireWorkspace } from "@/lib/auth";
 import { formatMoney } from "@/lib/money";
 import { can } from "@/lib/permissions";
@@ -13,6 +16,7 @@ export const metadata = { title: "Orders & payments" };
 
 const TABS = [
   { key: "orders", label: "Orders" },
+  { key: "instalments", label: "Instalment book" },
   { key: "payments", label: "Payments" },
   { key: "transfers", label: "Transfers to confirm" },
 ] as const;
@@ -158,6 +162,8 @@ export default async function SalesPage({ searchParams }: { searchParams: Promis
         )
       ) : null}
 
+      {tab === "instalments" ? <InstalmentBook businessId={biz} tz={tz} currency={cur} canConfirm={canConfirm} canManage={can(ws.role, "business.manage")} /> : null}
+
       {tab === "payments" ? (
         payments.length ? (
           <div className="card overflow-x-auto">
@@ -171,11 +177,12 @@ export default async function SalesPage({ searchParams }: { searchParams: Promis
                   <th scope="col" className="text-right">Amount</th>
                   <th scope="col">Status</th>
                   <th scope="col">When</th>
+                  <th scope="col"><span className="sr-only">Actions</span></th>
                 </tr>
               </thead>
               <tbody>
                 {payments.map(({ p, name, orderRef }) => (
-                  <tr key={p.id}>
+                  <tr key={p.id} data-testid="payment-row">
                     <td className="whitespace-nowrap">{p.reference}</td>
                     <td>{p.contactId ? <Link href={`/app/customers/${p.contactId}`} className="hover:text-brand">{name ?? "Customer"}</Link> : "—"}</td>
                     <td className="whitespace-nowrap">{orderRef ?? "—"}</td>
@@ -183,6 +190,29 @@ export default async function SalesPage({ searchParams }: { searchParams: Promis
                     <td className="text-right"><Money v={p.amount} currency={p.currency} /></td>
                     <td><Status s={p.status} /></td>
                     <td className="whitespace-nowrap text-ink-2">{formatLocal(p.paidAt ?? p.createdAt, tz)}</td>
+                    <td className="min-w-48">
+                      {["paid", "part_refunded", "refunded"].includes(p.status) ? (
+                        <a href={receiptUrl(p.reference)} target="_blank" rel="noopener noreferrer" className="text-sm font-semibold text-brand underline">Receipt</a>
+                      ) : null}
+                      {canConfirm && ["paid", "part_refunded"].includes(p.status) && p.provider !== "credit" ? (
+                        <details className="mt-1">
+                          <summary className="cursor-pointer text-sm text-ink-2" data-testid="refund-open">Refund…</summary>
+                          <ActionForm action={refundAction} className="mt-2 space-y-2">
+                            <input type="hidden" name="paymentId" value={p.id} />
+                            <div>
+                              <label className="label" htmlFor={`rf-a-${p.id}`}>Amount (₦)</label>
+                              <input id={`rf-a-${p.id}`} name="amount" inputMode="decimal" className="input" defaultValue={p.amount / 100} required />
+                            </div>
+                            <div>
+                              <label className="label" htmlFor={`rf-r-${p.id}`}>Reason</label>
+                              <input id={`rf-r-${p.id}`} name="reason" className="input" required minLength={3} placeholder="Item returned" />
+                            </div>
+                            <p className="text-xs text-ink-3">{p.provider === "paystack" || p.provider === "flutterwave" ? `Sent back through ${p.provider}.` : "Recorded only: pay the customer back yourself."}</p>
+                            <Submit className="btn-danger" pending="Refunding…">Refund</Submit>
+                          </ActionForm>
+                        </details>
+                      ) : null}
+                    </td>
                   </tr>
                 ))}
               </tbody>
@@ -206,6 +236,7 @@ export default async function SalesPage({ searchParams }: { searchParams: Promis
                   <option value="part_paid">part paid</option>
                   <option value="paid">paid</option>
                   <option value="cancelled">cancelled</option>
+                  <option value="refunded">refunded</option>
                 </select>
               </div>
               <button className="btn-ghost" type="submit">Show</button>

@@ -107,6 +107,16 @@ export async function runJob(job: ClaimedJob) {
       await deliverAlert({ ...(p as Omit<Parameters<typeof deliverAlert>[0], "businessId" | "type">), businessId: String(p.businessId ?? job.businessId), type: String(p.type) as Parameters<typeof deliverAlert>[0]["type"] });
       return;
     }
+    case "collections.run": {
+      const { runCollections } = await import("@/lib/payments/collections");
+      await runCollections(String(p.businessId));
+      return;
+    }
+    case "autodebit.charge": {
+      const { chargeInstalment } = await import("@/lib/payments/collections");
+      await chargeInstalment({ orderId: String(p.orderId), idx: Number(p.idx), due: String(p.due), attempt: Number(p.attempt) || 1 });
+      return;
+    }
     case "sweep":
       await sweep();
       return;
@@ -173,6 +183,8 @@ export async function sweep() {
     for (const id of ids) await planBirthdays(id);
   }
   await escalateWaiting();
+  const { dueCollectionRuns } = await import("@/lib/payments/collections");
+  for (const r of await dueCollectionRuns()) await enqueue("collections.run", { businessId: r.businessId }, { businessId: r.businessId, dedupeKey: `collect:${r.businessId}:${r.day}` });
   if (Math.random() < 0.02) await prune();
   // LinkedIn: comments every 10 minutes, lead forms every 15, Page analytics daily.
   const { planLinkedInJobs } = await import("@/lib/channels/linkedin-sync");

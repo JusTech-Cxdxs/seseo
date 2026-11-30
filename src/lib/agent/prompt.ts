@@ -1,4 +1,5 @@
 import { formatMoney } from "@/lib/money";
+import { nextInstalment } from "@/lib/payments/schedule";
 import { formatLocal } from "@/lib/time";
 import type { AgentContext } from "./context";
 import { LANG_NAMES, type Lang } from "./language";
@@ -19,8 +20,24 @@ export function systemPrompt(ctx: Ctx, lang: Lang) {
   const facts = ctx.facts.map((f) => `- ${f.label}: ${f.value}`).join("\n") || "- nothing yet";
   const orders =
     ctx.orders
-      .map((o) => `- ${o.reference}: ${o.items.map((i) => `${i.qty}× ${i.name}`).join(", ")} — total ${money(o.total)}, paid ${money(o.paid)}, ${o.status}`)
+      .map((o) => {
+        const next = ["pending", "part_paid"].includes(o.status) && o.schedule.length ? nextInstalment(o.schedule) : null;
+        return `- ${o.reference}: ${o.items.map((i) => `${i.qty}× ${i.name}`).join(", ")} — total ${money(o.total)}, paid ${money(o.paid)}, ${o.status}${next ? `; next instalment ${money(Math.min(next.amount, o.total - o.paid))} due ${next.due}` : ""}`;
+      })
       .join("\n") || "- none";
+  const col = ctx.collections;
+  const va = ctx.virtualAccount;
+  const collecting = [
+    `- "How much do I still owe?" / "my balance": use my_balance and give the statement it returns.`,
+    col?.virtualAccounts
+      ? `- "Send your account number" / paying by transfer: use pay_by_transfer. This business gives each customer their own account number (only after they agree; transfers to it are matched automatically, no receipt needed).${va ? ` This customer's account number status: ${va.status}.` : ""}`
+      : `- "Send your account number" / paying by transfer: use pay_by_transfer (the business's bank account; a person confirms the receipt).`,
+    col && col.customerRescheduleDays > 0
+      ? `- "Can I pay the rest next month?": you may move the next due date by up to ${col.customerRescheduleDays} days, ${col.customerReschedulesPerOrder} time(s) per order, with request_reschedule. For anything more, hand over to a person.`
+      : `- "Can I pay the rest next month?": you cannot move due dates yourself; say a colleague will decide and use handoff_to_human.`,
+    `- Card auto-debit for instalments: only with the customer's clear yes (auto_debit). Never ask for card details.`,
+    `- Refunds are decided by a person: hand over.`,
+  ].join("\n");
   const bookings = ctx.bookings.map((x) => `- ${x.reference} on ${formatLocal(x.startsAt, tz)} (${x.status})`).join("\n") || "- none";
   const types = ctx.bookingTypes.map((t) => `- ${t.key}: ${t.name}${t.requirements ? ` (${t.requirements})` : ""}`).join("\n") || "- none (do not offer bookings)";
   const birthdayToday = c.birthday && c.birthday.slice(5) === new Date().toISOString().slice(5, 10);
@@ -60,6 +77,8 @@ What you remember:
 ${facts}
 Orders:
 ${orders}
+Payments and instalments:
+${collecting}
 Bookings:
 ${bookings}${ctx.otherChannels.length ? `\nThey have also talked to ${b.name} on other channels recently: ${ctx.otherChannels.map((o) => `"${o.lastPreview ?? ""}"`).join("; ")}` : ""}
 ${pb.signature ? `\nEnd longer messages with: ${pb.signature}` : ""}`;

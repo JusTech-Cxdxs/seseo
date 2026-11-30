@@ -42,7 +42,7 @@ export const playbookSchema = z.object({
   escalateAfterMinutes: z.number().int().min(0).max(1440).default(30),
 });
 
-export const SALES_TOOLS = new Set(["create_order", "send_payment_link", "bank_transfer_details", "book"]);
+export const SALES_TOOLS = new Set(["create_order", "send_payment_link", "bank_transfer_details", "pay_by_transfer", "book"]);
 
 /** Does this reply need a person's approval before it goes out? */
 export function needsApproval(pb: { replyMode: string }, toolsUsed: string[]) {

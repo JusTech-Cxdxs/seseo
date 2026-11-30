@@ -38,7 +38,10 @@ export async function loadContext(conversationId: string) {
     ? await db.select().from(schema.payments).where(inArray(schema.payments.orderId, orders.map((o) => o.id)))
     : [];
   const playbook: Playbook = readPlaybook(business.playbook);
-  return { conv, business, channel, contact, history: history.reverse(), facts, products, knowledge, orders, payments, bookings, bookingTypes, otherChannels, playbook };
+  // How this business collects money (lib/payments/collections.ts); null = defaults (no account numbers).
+  const [collections] = await db.select().from(schema.collectionSettings).where(eq(schema.collectionSettings.businessId, businessId));
+  const [virtualAccount] = await db.select().from(schema.virtualAccounts).where(and(eq(schema.virtualAccounts.businessId, businessId), eq(schema.virtualAccounts.contactId, conv.contactId))).limit(1);
+  return { conv, business, channel, contact, history: history.reverse(), facts, products, knowledge, orders, payments, bookings, bookingTypes, otherChannels, playbook, collections: collections ?? null, virtualAccount: virtualAccount ?? null };
 }
 
 /** Simple relevance search over a small catalogue: words in name, category, attributes and description. */
