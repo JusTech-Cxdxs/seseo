@@ -47,3 +47,15 @@ describe("instalment arithmetic", () => {
     expect(shiftDay("2026-12-05", "end of the month")).toBe("2026-12-31");
   });
 });
+
+describe("part refunds", () => {
+  it("come off instalments already paid, so nothing refunded is owed again and future instalments are unchanged", async () => {
+    const { trimSchedule } = await import("@/lib/payments/refunds");
+    const paid = allocate(plan, 20_000_00);
+    const { schedule, trimmed } = trimSchedule(paid, 1_000_00);
+    expect(schedule.map((s) => s.amount)).toEqual([19_000_00, 15_000_00, 15_000_00]);
+    expect(trimmed).toEqual([{ idx: 0, by: 1_000_00 }]);
+    const after = allocate(schedule, 19_000_00);
+    expect(nextInstalment(after)).toMatchObject({ idx: 1, amount: 15_000_00 });
+  });
+});

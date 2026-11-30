@@ -16,7 +16,8 @@ import { allocate } from "./schedule";
  * them back itself).
  *
  * Effect on the order: refunding everything that was paid marks the order refunded. A part refund lowers both
- * the order's total and what was paid (the customer does not owe it again), trimming the last instalments.
+ * the order's total and what was paid (the customer does not owe it again), taken off the instalments already
+ * paid, so the remaining schedule is unchanged.
  * The customer's lifetime value goes down by the refund.
  */
 
@@ -28,16 +29,21 @@ export async function refundedSoFar(paymentId: string) {
   return Number(r?.v ?? 0);
 }
 
-/** Take `amount` off the end of a schedule. Returns the new schedule and what was taken from where. */
-function trimSchedule(schedule: Instalment[], amount: number) {
+/**
+ * Take `amount` off what was already paid for: the most recently paid instalments get smaller, so the refunded
+ * money is never owed again and future instalments stay as they were. Returns what was taken from where.
+ */
+export function trimSchedule(schedule: Instalment[], amount: number) {
   const out = schedule.map((s) => ({ ...s }));
   const trimmed: Array<{ idx: number; by: number }> = [];
   let rest = amount;
   for (let i = out.length - 1; i >= 0 && rest > 0; i--) {
-    const by = Math.min(rest, out[i].amount);
+    const paid = out[i].paid ?? (out[i].paidAt ? out[i].amount : 0);
+    const by = Math.min(rest, paid, out[i].amount);
+    if (by <= 0) continue;
     out[i].amount -= by;
     rest -= by;
-    if (by) trimmed.push({ idx: i, by });
+    trimmed.push({ idx: i, by });
   }
   return { schedule: out, trimmed };
 }
@@ -94,7 +100,7 @@ export async function refundPayment(input: { businessId: string; paymentId: stri
       if (take >= o.paid) {
         [order] = await tx.update(schema.orders).set({ paid: 0, status: "refunded", schedule: allocate(o.schedule, 0), updatedAt: new Date() }).where(eq(schema.orders.id, o.id)).returning();
       } else {
-        const { schedule, trimmed } = trimSchedule(o.schedule, take);
+        const { schedule, trimmed } = trimSchedule(allocate(o.schedule, o.paid), take);
         before.trimmed = trimmed;
         const total = o.total - take;
         const paid = o.paid - take;

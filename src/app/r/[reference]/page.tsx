@@ -92,6 +92,9 @@ export default async function Receipt({ params, searchParams }: { params: Promis
               {order.discount ? (
                 <tr><td className="py-1 text-ink-3" colSpan={2}>Discount</td><td className="py-1 text-right">−{m(order.discount)}</td></tr>
               ) : null}
+              {order.subtotal - order.discount !== order.total ? (
+                <tr><td className="py-1 text-ink-3" colSpan={2}>{order.total > order.subtotal - order.discount ? "Late fees" : "Refunds"}</td><td className="py-1 text-right">{order.total > order.subtotal - order.discount ? "" : "−"}{m(Math.abs(order.total - (order.subtotal - order.discount)))}</td></tr>
+              ) : null}
               <tr className="font-semibold"><td className="py-1" colSpan={2}>Order total</td><td className="py-1 text-right">{m(order.total)}</td></tr>
             </tbody>
           </table>
