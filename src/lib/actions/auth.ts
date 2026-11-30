@@ -84,9 +84,12 @@ export async function addBusiness(_: FormState, form: FormData): Promise<FormSta
   if (!ws?.account || !["owner", "admin"].includes(ws.role)) return { error: "Only owners and administrators can add a business." };
   const name = String(form.get("name") ?? "").trim();
   if (name.length < 2) return { error: "Name the business." };
-  const count = ws.businesses.length;
-  const limit = ws.account.plan === "enterprise" ? 50 : ws.account.plan === "growth" ? 10 : 3;
-  if (count >= limit) return { error: `Your plan allows ${limit} businesses.` };
+  const { assertCanAddBusiness } = await import("@/lib/billing/core");
+  try {
+    await assertCanAddBusiness(ws.account.id);
+  } catch (e) {
+    return { error: e instanceof Error ? e.message : "Your plan does not allow another business." };
+  }
   const b = await createBusiness({ accountId: ws.account.id, name, industry: String(form.get("industry") ?? "retail") });
   await db.update(schema.businesses).set({ briefTo: { email: ws.user.email } }).where(eq(schema.businesses.id, b.id));
   (await cookies()).set(BUSINESS_COOKIE, b.id, { httpOnly: true, sameSite: "lax", secure: process.env.NODE_ENV === "production", path: "/", maxAge: 365 * 86400 });

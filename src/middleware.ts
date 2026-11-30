@@ -7,6 +7,7 @@ import { NextResponse, type NextRequest } from "next/server";
 export function middleware(req: NextRequest) {
   const { pathname } = req.nextUrl;
   const isApp = pathname.startsWith("/app") || pathname.startsWith("/onboarding") || pathname.startsWith("/partners/dashboard");
+  const isAdmin = pathname === "/admin" || pathname.startsWith("/admin/");
   if (isApp && !req.cookies.get("seseo") && !req.cookies.get("__Host-seseo")) {
     const url = req.nextUrl.clone();
     url.pathname = "/login";
@@ -34,7 +35,13 @@ export function middleware(req: NextRequest) {
   h.set("content-security-policy", csp);
   const res = NextResponse.next({ request: { headers: h } });
   res.headers.set("Content-Security-Policy", csp);
-  if (isApp) {
+  // Partner referrals: a visit to a partner's page or /signup?partner=<slug> remembers the partner for 60
+  // days, so the sign-up is credited to them (first partner wins; the signup form's own field still overrides).
+  const partner = pathname.match(/^\/p\/([a-z0-9-]{1,60})\/?$/)?.[1] ?? (pathname === "/signup" ? req.nextUrl.searchParams.get("partner")?.trim().toLowerCase() : null);
+  if (partner && /^[a-z0-9-]{1,60}$/.test(partner) && !req.cookies.get("seseo_partner")) {
+    res.cookies.set("seseo_partner", partner, { httpOnly: true, sameSite: "lax", path: "/", maxAge: 60 * 86400, secure: !dev });
+  }
+  if (isApp || isAdmin) {
     res.headers.set("X-Robots-Tag", "noindex, nofollow");
     res.headers.set("Cache-Control", "no-store");
   }

@@ -267,6 +267,16 @@ export async function sendMessage(
 ) {
   const [conv] = await db.select().from(schema.conversations).where(eq(schema.conversations.id, conversationId));
   if (!conv) throw new Error("Conversation not found");
+  if (by.author === "human" || (by.author === "ai" && !by.draft)) {
+    // Platform billing: nobody sends while the account is read-only; the agent's messages (follow-ups too)
+    // wait as drafts while it is read-only or above the monthly reply limit.
+    const billing = await import("@/lib/billing/core");
+    if (by.author === "human") await billing.assertCanSend(conv.businessId);
+    else {
+      const gate = await billing.agentGate(conv.businessId);
+      if (gate.paused || gate.forceApproval) by = { ...by, draft: true, meta: { ...(by.meta ?? {}), billingHold: gate.reason } };
+    }
+  }
   const [stored] = await db
     .insert(schema.messages)
     .values({

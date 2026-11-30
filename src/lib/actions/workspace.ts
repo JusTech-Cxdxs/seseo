@@ -443,6 +443,14 @@ export async function connectChannel(_: OnceState, form: FormData): Promise<Once
 
     const [existing] = await db.select().from(schema.channels).where(and(eq(schema.channels.kind, kind), eq(schema.channels.externalId, externalId)));
     if (existing && existing.businessId !== ws.business.id) return { error: "That account is already connected to another business on Seseo." };
+    if (!existing) {
+      const { assertChannelAllowed } = await import("@/lib/billing/core");
+      try {
+        await assertChannelAllowed(ws.business.id, kind);
+      } catch (e) {
+        return { error: e instanceof Error ? e.message : "Your plan doesn't include this channel." };
+      }
+    }
     const once: Array<{ label: string; value: string }> = [];
     const prior = existing ? contextOf(existing).secrets : {};
     const secrets: Record<string, string> = { ...prior, ...typed };

@@ -284,6 +284,10 @@ export async function saveTikTokChannel(businessId: string, t: ReturnType<typeof
     await db.update(schema.channels).set({ secrets, config, name, status: "active", lastError: null }).where(eq(schema.channels.id, existing.id));
     return existing.id;
   }
+  const { assertChannelAllowed } = await import("@/lib/billing/core");
+  await assertChannelAllowed(businessId, "tiktok").catch((e: Error) => {
+    throw new ChannelError(e.message, false, "plan");
+  });
   const [c] = await db.insert(schema.channels).values({ businessId, kind: "tiktok", name, externalId: t.openId, secrets, config }).returning({ id: schema.channels.id });
   return c.id;
 }

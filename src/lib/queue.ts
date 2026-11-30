@@ -25,7 +25,8 @@ export type JobKind =
   | "contact.summarize"
   | "booking.notify"
   | "post.tiktok"
-  | "sweep";
+  | "sweep"
+  | "billing.sweep";
 
 export type EnqueueOpts = {
   businessId?: string | null;

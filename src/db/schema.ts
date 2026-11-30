@@ -12,6 +12,8 @@ import {
   uniqueIndex,
   unique,
   bigint,
+  customType,
+  pgSequence,
 } from "drizzle-orm/pg-core";
 
 /**
@@ -588,6 +590,8 @@ export const partners = pgTable(
     commissionPercent: integer("commission_percent").notNull().default(20),
     status: text("status").notNull().default("active"), // pending | active | suspended
     payout: jsonb("payout").notNull().default({}), // bank name, account number (sealed), account name
+    /** Most commission one referred account (deal) can earn, in kobo; null = the platform default (PLATFORM_COMMISSION_CAP). */
+    commissionCap: money("commission_cap"),
     createdAt: created(),
   },
   (t) => [uniqueIndex("partners_slug_uq").on(t.slug)],
@@ -746,4 +750,183 @@ export const usage = pgTable(
     tokensOut: bigint("tokens_out", { mode: "number" }).notNull().default(0),
   },
   (t) => [primaryKey({ columns: [t.businessId, t.month] })],
+);
+
+// ---------------- billing (feat/billing)
+// Seseo selling itself: plans, subscriptions, Enterprise licences, invoices, partner assets, commission and payouts.
+// Money is kobo. Seseo's own Paystack account (PLATFORM_PAYSTACK_SECRET) collects; see docs/BILLING.md.
+
+/** Invoice numbers: SES-<year>-<sequence>. */
+export const platformInvoiceSeq = pgSequence("platform_invoice_seq", { startWith: 1001 });
+
+const bytea = customType<{ data: Buffer; driverData: Buffer }>({ dataType: () => "bytea" });
+
+/** One billing record per account: where it stands with Seseo. */
+export const accountBilling = pgTable("account_billing", {
+  accountId: text("account_id").primaryKey().references(() => accounts.id, { onDelete: "cascade" }),
+  /** trial | starter | growth | enterprise */
+  plan: text("plan").notNull().default("trial"),
+  /** trialing | pilot | active | past_due | read_only | cancelled | comped */
+  status: text("status").notNull().default("trialing"),
+  trialEndsAt: timestamp("trial_ends_at", { withTimezone: true }),
+  pilotEndsAt: timestamp("pilot_ends_at", { withTimezone: true }),
+  currentPeriodStart: timestamp("current_period_start", { withTimezone: true }),
+  currentPeriodEnd: timestamp("current_period_end", { withTimezone: true }),
+  /** Set when a payment is missed: the account goes read-only when this passes. */
+  graceEndsAt: timestamp("grace_ends_at", { withTimezone: true }),
+  /** Switch to this plan at the next renewal (downgrades), or null. */
+  pendingPlan: text("pending_plan"),
+  cancelAtPeriodEnd: boolean("cancel_at_period_end").notNull().default(false),
+  billingEmail: text("billing_email"),
+  /** Paystack customer / subscription codes (Seseo's own account). */
+  paystackCustomer: text("paystack_customer"),
+  paystackSubscription: text("paystack_subscription"),
+  paystackEmailToken: text("paystack_email_token"),
+  /** The reusable card authorization, sealed with lib/secret-box. Display fields below are not secret. */
+  authorization: text("authorization").notNull().default(""),
+  cardBrand: text("card_brand"),
+  cardLast4: text("card_last4"),
+  cardExp: text("card_exp"),
+  /** The owner allows Seseo to charge the saved card on due dates. */
+  autoCharge: boolean("auto_charge").notNull().default(true),
+  /** Notices already sent, e.g. {"usage:2026-11:80": "2026-11-20T..."} so each goes once. */
+  notices: jsonb("notices").$type<Record<string, string>>().notNull().default({}),
+  createdAt: created(),
+  updatedAt: updated(),
+});
+
+/** Enterprise licence (₦2.5m list): outright or deposit + monthly instalments, each one an invoice. */
+export const licences = pgTable("licences", {
+  id: id(),
+  accountId: text("account_id").notNull().references(() => accounts.id, { onDelete: "cascade" }),
+  /** outright | instalments */
+  mode: text("mode").notNull(),
+  /** Licence price before VAT, kobo (list price plus any partner markup). */
+  amount: money("amount").notNull(),
+  depositPercent: integer("deposit_percent").notNull().default(100),
+  months: integer("months").notNull().default(0),
+  /** [{ no, due: "2026-12-30", amount }] before VAT. */
+  schedule: jsonb("schedule").$type<Array<{ no: number; due: string; amount: number }>>().notNull().default([]),
+  /** active | paid | defaulted | cancelled */
+  status: text("status").notNull().default("active"),
+  paidAt: timestamp("paid_at", { withTimezone: true }),
+  createdAt: created(),
+});
+
+/** Seseo's invoices to its customers (subscriptions and licence payments). */
+export const platformInvoices = pgTable(
+  "platform_invoices",
+  {
+    id: id(),
+    accountId: text("account_id").notNull().references(() => accounts.id, { onDelete: "cascade" }),
+    /** SES-2026-000123, sequential, for the printed invoice. */
+    number: text("number").notNull(),
+    /** The payment reference used with Paystack. */
+    reference: text("reference").notNull(),
+    /** subscription | licence */
+    kind: text("kind").notNull(),
+    plan: text("plan").notNull(),
+    description: text("description").notNull(),
+    licenceId: text("licence_id").references(() => licences.id, { onDelete: "set null" }),
+    instalmentNo: integer("instalment_no"),
+    periodStart: timestamp("period_start", { withTimezone: true }),
+    periodEnd: timestamp("period_end", { withTimezone: true }),
+    /** List price part and the partner's markup part, both before VAT. subtotal = list + markup. */
+    listAmount: money("list_amount").notNull(),
+    markup: money("markup").notNull().default(0),
+    subtotal: money("subtotal").notNull(),
+    /** VAT in basis points (750 = 7.5%), fixed when the invoice is issued. */
+    vatBps: integer("vat_bps").notNull().default(750),
+    vat: money("vat").notNull().default(0),
+    total: money("total").notNull(),
+    currency: text("currency").notNull().default("NGN"),
+    /** open | paid | void */
+    status: text("status").notNull().default("open"),
+    dueAt: timestamp("due_at", { withTimezone: true }).notNull(),
+    paidAt: timestamp("paid_at", { withTimezone: true }),
+    paidVia: text("paid_via"),
+    /** Saved-card charge attempts. */
+    attempts: integer("attempts").notNull().default(0),
+    lastAttemptAt: timestamp("last_attempt_at", { withTimezone: true }),
+    lastError: text("last_error"),
+    /** Reminder keys already sent: "7d", "1d", "due", "overdue". */
+    reminders: jsonb("reminders").$type<string[]>().notNull().default([]),
+    providerData: jsonb("provider_data").notNull().default({}),
+    billTo: jsonb("bill_to").$type<{ name?: string; email?: string }>().notNull().default({}),
+    createdAt: created(),
+  },
+  (t) => [
+    uniqueIndex("platform_invoices_number_uq").on(t.number),
+    uniqueIndex("platform_invoices_reference_uq").on(t.reference),
+    index("platform_invoices_account_idx").on(t.accountId, t.createdAt),
+    index("platform_invoices_due_idx").on(t.status, t.dueAt),
+    uniqueIndex("platform_invoices_instalment_uq").on(t.licenceId, t.instalmentNo),
+  ],
+);
+
+/** Images a partner uploads for their page (logo, hero), served from /p/<slug>/logo and /p/<slug>/hero. */
+export const partnerAssets = pgTable(
+  "partner_assets",
+  {
+    id: id(),
+    partnerId: text("partner_id").notNull().references(() => partners.id, { onDelete: "cascade" }),
+    /** logo | hero */
+    kind: text("kind").notNull(),
+    contentType: text("content_type").notNull(),
+    bytes: bytea("bytes").notNull(),
+    size: integer("size").notNull(),
+    sha256: text("sha256").notNull(),
+    createdAt: created(),
+  },
+  (t) => [uniqueIndex("partner_assets_uq").on(t.partnerId, t.kind)],
+);
+
+/** A partner's earnings from one paid invoice of an account they referred. */
+export const partnerCommissions = pgTable(
+  "partner_commissions",
+  {
+    id: id(),
+    partnerId: text("partner_id").notNull().references(() => partners.id, { onDelete: "cascade" }),
+    accountId: text("account_id").notNull().references(() => accounts.id, { onDelete: "cascade" }),
+    invoiceId: text("invoice_id").notNull().references(() => platformInvoices.id, { onDelete: "cascade" }),
+    /** The list-price base (before VAT) the percentage applied to. */
+    base: money("base").notNull(),
+    percent: integer("percent").notNull(),
+    /** Commission after the per-deal cap. */
+    commission: money("commission").notNull(),
+    capped: boolean("capped").notNull().default(false),
+    /** The partner's own markup collected on the invoice: theirs in full. */
+    markup: money("markup").notNull().default(0),
+    /** commission + markup */
+    amount: money("amount").notNull(),
+    month: text("month").notNull(),
+    /** earned | void */
+    status: text("status").notNull().default("earned"),
+    payoutId: text("payout_id"),
+    createdAt: created(),
+  },
+  (t) => [uniqueIndex("partner_commissions_invoice_uq").on(t.invoiceId), index("partner_commissions_partner_idx").on(t.partnerId, t.month)],
+);
+
+/** A partner asking to be paid their balance. Bank details are sealed. */
+export const partnerPayouts = pgTable(
+  "partner_payouts",
+  {
+    id: id(),
+    partnerId: text("partner_id").notNull().references(() => partners.id, { onDelete: "cascade" }),
+    amount: money("amount").notNull(),
+    /** Sealed JSON: { bank, accountNumber, accountName }. */
+    bank: text("bank").notNull(),
+    /** For display: "GTBank ••6789 (Tolu Ade)". */
+    bankLabel: text("bank_label").notNull(),
+    /** requested | approved | paid | rejected */
+    status: text("status").notNull().default("requested"),
+    note: text("note"),
+    decidedBy: text("decided_by"),
+    approvedAt: timestamp("approved_at", { withTimezone: true }),
+    paidAt: timestamp("paid_at", { withTimezone: true }),
+    paidReference: text("paid_reference"),
+    createdAt: created(),
+  },
+  (t) => [index("partner_payouts_status_idx").on(t.status, t.createdAt)],
 );

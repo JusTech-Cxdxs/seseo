@@ -92,6 +92,12 @@ export async function runJob(job: ClaimedJob) {
     case "sweep":
       await sweep();
       return;
+    case "billing.sweep": {
+      // Platform billing: renewals, saved-card charges, instalment reminders, grace and read-only, usage notices.
+      const { billingSweep } = await import("@/lib/billing/core");
+      await billingSweep();
+      return;
+    }
     default:
       throw new Error(`No handler for ${job.kind}`);
   }
@@ -120,4 +126,7 @@ export async function sweep() {
   }
   await escalateWaiting();
   if (Math.random() < 0.02) await prune();
+  // Platform billing every 5 minutes (one job per slot, whichever worker sweeps first).
+  const now = new Date();
+  if (now.getUTCMinutes() % 5 === 0) await enqueue("billing.sweep", {}, { dedupeKey: `billing:${now.toISOString().slice(0, 16)}` });
 }
