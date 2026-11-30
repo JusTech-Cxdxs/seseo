@@ -83,10 +83,10 @@ export async function book(input: {
     })
     .returning();
   await cancelFollowUps(input.contactId, "booked");
-  // Reminder the day before (or 2 hours before when booked for tomorrow morning).
-  const dayBefore = input.startsAt.getTime() - 24 * 3600_000;
-  const reminderAt = dayBefore > Date.now() ? dayBefore : input.startsAt.getTime() - 2 * 3600_000;
-  if (reminderAt > Date.now()) {
+    // Day before; for bookings made at short notice, 2 hours before; for same-hour bookings, 30 minutes before.
+  const start = input.startsAt.getTime();
+  const reminderAt = [start - 24 * 3600_000, start - 2 * 3600_000, start - 30 * 60_000].find((t) => t > Date.now() + 5 * 60_000) ?? 0;
+  if (reminderAt) {
     await db.insert(schema.followUps).values({
       businessId: input.businessId,
       contactId: input.contactId,
