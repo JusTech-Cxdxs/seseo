@@ -9,7 +9,10 @@ test("a visitor asks on the website chat, buys, pays, and the owner sees it", as
   const chat = page.locator("#seseo-chat");
   await chat.getByRole("button", { name: "Chat with us" }).click();
   const box = chat.getByLabel("Message");
-  await box.fill("How much is the D2 pickup?");
+  // A surname nobody else has, so the owner can find exactly this chat by searching.
+  const surname = "Z" + Array.from({ length: 6 }, () => "abcdefghijklmnopqrstuvwxyz"[Math.floor(Math.random() * 26)]).join("");
+  const tag = `Ngozi ${surname}`;
+  await box.fill(`My name is ${tag}. How much is the D2 pickup?`);
   await box.press("Enter");
 
   // The agent answers from the catalogue, with buttons.
@@ -35,7 +38,8 @@ test("a visitor asks on the website chat, buys, pays, and the owner sees it", as
   const owner = await context.browser()!.newContext();
   const op = await owner.newPage();
   await signIn(op);
-  await op.getByTestId("inbox-list").getByRole("link").filter({ hasText: "Payment for order" }).first().click();
+  await op.goto("/app?q=" + encodeURIComponent(surname));
+  await op.getByTestId("inbox-list").getByRole("link").first().click();
   await expect(op.getByTestId("thread")).toContainText("How much is the D2 pickup?");
   await op.getByTestId("take-over").click();
   await op.getByLabel("Message").fill("Hello, this is the sales manager. Congratulations on your new pickup!");

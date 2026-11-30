@@ -300,7 +300,7 @@ export async function writeFollowUp(conversationId: string, brief: string) {
   const lang = (ctx.contact.language as ReturnType<typeof detectLanguage>) || "en";
   if (!llmAvailable()) {
     const name = ctx.contact.name?.split(" ")[0];
-    return `Hi${name ? ` ${name}` : ""}, it's ${ctx.playbook.agentName} from ${ctx.business.name}. ${brief.replace(/^(Gently remind them|Remind them|Ask|Check in kindly)[^.]*?(about|of)?\s*/i, "Just a reminder about ").replace(/\bthey\b/gi, "you").replace(/\btheir\b/gi, "your")}`.slice(0, 900);
+    return `Hi${name ? ` ${name}` : ""}, it's ${ctx.playbook.agentName} from ${ctx.business.name}. ${brief.replace(/^(Gently remind them|Remind them)\s+(about|of)\s+/i, "Just a reminder about ").replace(/\bthey\b/gi, "you").replace(/\btheir\b/gi, "your")}`.slice(0, 900);
   }
   const r = await chat({
     system: systemPrompt(ctx, lang) + "\n\nWrite ONE short follow-up message to send now. No tools. Output only the message.",
