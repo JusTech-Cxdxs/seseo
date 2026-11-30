@@ -1,6 +1,8 @@
 import { and, eq } from "drizzle-orm";
 import { db, schema } from "@/db";
 import { formatMoney } from "@/lib/money";
+import { nextInstalment } from "@/lib/payments/schedule";
+import { addDays } from "@/lib/time";
 import type { OutboundMessage } from "@/lib/channels";
 import type { AgentContext } from "./context";
 import { searchKnowledge, searchProducts } from "./context";
@@ -63,6 +65,56 @@ export async function offlineReply(ctx: Ctx, text: string, lang: Lang, buttonId?
     return done(handoffText(lang), {}, true);
   }
   if (btn.startsWith("book:")) return offerSlots(btn.slice(5), ctx.products.find((p) => p.bookingKind === btn.slice(5))?.id);
+
+  // Paying, balances and instalments.
+  const lastAsk = ([...ctx.history].reverse().find((m) => m.direction === "out" && m.status !== "draft")?.meta as { ask?: string } | undefined)?.ask;
+  const yes = /^(yes|yeah|yep|ok|okay|sure|go ahead|please do|do it|i agree|abeg do am|no wahala)\b/i.test(t.trim());
+  const no = /^(no|nope|not now|no thanks|i'?ll pay|don'?t)\b/i.test(t.trim());
+  if (btn === "dva:yes" || (lastAsk === "dva" && yes && !btn)) return transfer(true);
+  if (btn === "dva:no" || (lastAsk === "dva" && no && !btn)) {
+    const open = ctx.orders.find((o) => o.status === "pending" || o.status === "part_paid");
+    return open ? payFor(open.reference, undefined, false) : done("No problem! Let me know whenever you're ready to pay.");
+  }
+  if (btn === "autodebit:yes" || btn === "autodebit:no" || (lastAsk === "autodebit" && (yes || no) && !btn)) {
+    const agree = btn ? btn === "autodebit:yes" : yes;
+    const r = await call("auto_debit", { agree });
+    if (!r.ok) return done(String(r.data));
+    const d = r.data as { on: boolean; card?: string };
+    return done(d.on ? `Done! We'll charge your ${d.card} on each due date, and remind you a few days before every charge. Reply "stop auto-debit" any time to turn it off.` : "No problem, you'll get a reminder with a payment link before each due date.");
+  }
+  if (has(t, /\b(stop|cancel|turn off|disable)\b.{0,12}\bauto[- ]?debit\b/)) {
+    await call("auto_debit", { agree: false });
+    return done("Auto-debit is off. You'll get a reminder with a payment link before each due date.");
+  }
+  if (has(t, /\b(how much (do|did) i (still )?(owe|remain|have left)|how much (is |do i have )?(left|remaining|outstanding)|(what'?s|what is|check) my (balance|outstanding)|my balance|balance (remaining|left)|wetin (remain|i still owe)|how much remain|statement)\b/)) {
+    const r = await call("my_balance", {});
+    if (typeof r.data === "string") return done(lang === "pcm" ? "You no owe anything now. Thank you!" : "You don't owe anything right now. Thank you!");
+    const d = r.data as { orders: Array<{ statement: string }>; credit: string | null };
+    return done([...d.orders.map((o) => o.statement), ...(d.credit ? [`You also have ${d.credit} credit with us.`] : [])].join("\n"));
+  }
+  if (has(t, /\b((send|give|share|what'?s|what is)( me)? (your|the|una|my)?\s?(account (number|no|details)|acct( no)?|bank details)|account number|pay by (bank )?transfer|(i|make i) (want to|wan|will|go) transfer)\b/)) {
+    return transfer(false);
+  }
+  const later = t.match(/\b(?:can i|could i|make i|i (?:want|wan) to|let me|i go|i will)\s+pay\b.{0,40}?\b(next month|next week|end of (?:the |this )?month|in (\d{1,2}) (days?|weeks?))\b/) ?? t.match(/\b(?:extend|postpone|shift|move)\b.{0,20}\b(?:payment|instalment|installment|due date)\b.{0,30}?\b(next month|next week|end of (?:the |this )?month|in (\d{1,2}) (days?|weeks?))?/);
+  if (later) {
+    const open = ctx.orders.find((o) => (o.status === "pending" || o.status === "part_paid") && o.schedule.length);
+    const next = open ? nextInstalment(open.schedule) : null;
+    const when = later[1];
+    if (open && next && when) {
+      const target = shiftDay(next.due, when, later[2], later[3]);
+      const r = await call("request_reschedule", { order_reference: open.reference, new_date: target, reason: `Customer asked: "${text.slice(0, 120)}"` });
+      if (r.ok) {
+        const d = r.data as { reference: string; newDue: string; amount: string | null };
+        return done(`No problem. Your next payment${d.amount ? ` of ${d.amount}` : ""} for order ${d.reference} is now due ${d.newDue}. I'll remind you before then.`);
+      }
+      await call("handoff_to_human", { reason: `Customer asks to pay later (${when}): ${String(r.data)}`, priority: 1 });
+      return done(lang === "pcm" ? "I don hear you. Make I ask my colleague if we fit move the date; dem go reply you here soon." : "I understand. A colleague will check whether we can move the date and reply here shortly.", {}, true);
+    }
+    if (open) {
+      await call("handoff_to_human", { reason: "Customer asks to pay later", priority: 1 });
+      return done("I understand. A colleague will check what's possible and reply here shortly.", {}, true);
+    }
+  }
 
   // Moving or cancelling an existing booking.
   if (btn.startsWith("move:")) {
@@ -190,9 +242,26 @@ export async function offlineReply(ctx: Ctx, text: string, lang: Lang, buttonId?
     return payFor(ref, (o.data as { total: string }).total);
   }
 
-  async function payFor(ref: string, total?: string) {
+  /** Paying by transfer: the customer's own account number when the business offers them, else its bank account. */
+  async function transfer(consent: boolean) {
+    const r = await call("pay_by_transfer", consent ? { consent: true } : {});
+    if (!r.ok) return done(String(r.data));
+    const d = r.data as { askConsent?: boolean; personalAccount?: boolean; pending?: boolean; bank?: string; accountNumber?: string; accountName?: string; amount?: string; orderReference?: string; narration?: string };
+    if (d.askConsent) {
+      return done(
+        `I can create a personal account number just for you, so your transfers for order ${d.orderReference} (${d.amount}) are matched automatically and you get a receipt here, no need to send proof. Shall I create it?`,
+        { buttons: [{ id: "dva:yes", title: "Yes, create it" }, { id: "dva:no", title: "No, other options" }] },
+      );
+    }
+    if (d.pending) return done(`Your personal account number is being created; I'll send it here shortly. Meanwhile you can pay ${d.amount} with a secure link if you prefer.`);
+    if (d.personalAccount) return done(`Please transfer ${d.amount} to your personal account number:\n${d.bank}\n${d.accountNumber}\n${d.accountName ?? ""}\n\nIt's matched to order ${d.orderReference} automatically and you'll get a receipt here. No need to send proof.`.replace(/\n\n\n/g, "\n\n"));
+    return done(`Please transfer ${d.amount} to ${d.bank}, ${d.accountNumber} (${d.accountName}) with ${d.narration} as the narration, and send the receipt here.`);
+  }
+
+  async function payFor(ref: string, total?: string, offerAccount = true) {
     const methods = ctx.playbook.payments.providers;
     const parts: string[] = [];
+    let extra: Partial<OutboundMessage> = {};
     if (methods.some((m) => m !== "transfer")) {
       const l = await call("send_payment_link", { order_reference: ref });
       if (!l.ok) {
@@ -202,7 +271,15 @@ export async function offlineReply(ctx: Ctx, text: string, lang: Lang, buttonId?
       const d = l.data as { link: string; amount: string };
       parts.push(`Pay ${d.amount} securely here: ${d.link}`);
     }
-    if (methods.includes("transfer")) {
+    if (methods.includes("transfer") && offerAccount && ctx.collections?.virtualAccounts) {
+      const r = await call("pay_by_transfer", { order_reference: ref });
+      const d = (r.data ?? {}) as { askConsent?: boolean; personalAccount?: boolean; bank?: string; accountNumber?: string; accountName?: string; amount?: string; narration?: string };
+      if (r.ok && d.personalAccount) parts.push(`${parts.length ? "Or transfer" : "Please transfer"} ${d.amount} to your personal account number ${d.accountNumber} (${d.bank}). It's matched automatically, no receipt needed.`);
+      else if (r.ok && d.askConsent) {
+        parts.push(`${parts.length ? "Or" : "To pay"} by transfer: I can create a personal account number just for you, so transfers are matched automatically. Shall I?`);
+        extra = { buttons: [{ id: "dva:yes", title: "Yes, create it" }, { id: "dva:no", title: "No, other options" }] };
+      } else if (r.ok && d.accountNumber) parts.push(`${parts.length ? "Or transfer" : "Please transfer"} ${d.amount} to ${d.bank}, ${d.accountNumber} (${d.accountName}) with ${ref} as the narration, and send the receipt here.`);
+    } else if (methods.includes("transfer")) {
       const bt = await call("bank_transfer_details", { order_reference: ref });
       if (bt.ok) {
         const d = bt.data as { bank: string; accountNumber: string; accountName: string; amount: string };
@@ -213,6 +290,18 @@ export async function offlineReply(ctx: Ctx, text: string, lang: Lang, buttonId?
       await call("handoff_to_human", { reason: "No payment method set up", priority: 2 });
       return done(handoffText(lang), {}, true);
     }
-    return done(`Your order ${ref}${total ? ` comes to ${total}` : ""}.\n\n${parts.join("\n\n")}`);
+    return done(`Your order ${ref}${total ? ` comes to ${total}` : ""}.\n\n${parts.join("\n\n")}`, extra);
   }
+}
+
+/** "next month", "next week", "end of the month", "in 10 days" → a day after the current due date. */
+export function shiftDay(due: string, when: string, n?: string, unit?: string) {
+  if (/next week/.test(when)) return addDays(due, 7);
+  if (/^in /.test(when) && n) return addDays(due, Number(n) * (/week/.test(unit ?? "") ? 7 : 1));
+  const d = new Date(`${due}T12:00:00Z`);
+  if (/end of/.test(when)) return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 0, 12)).toISOString().slice(0, 10);
+  const target = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 1, 12));
+  const last = new Date(Date.UTC(target.getUTCFullYear(), target.getUTCMonth() + 1, 0, 12)).getUTCDate();
+  target.setUTCDate(Math.min(d.getUTCDate(), last));
+  return target.toISOString().slice(0, 10);
 }

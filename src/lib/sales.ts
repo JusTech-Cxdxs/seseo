@@ -1,10 +1,13 @@
 import { and, eq, inArray, sql } from "drizzle-orm";
 import { db, schema } from "@/db";
+import type { Instalment } from "@/db/schema";
 import { readPlaybook } from "@/lib/agent/playbook";
 import { cancelFollowUps, sendMessage } from "@/lib/conversations";
 import { emit } from "@/lib/events";
 import { formatMoney, instalments } from "@/lib/money";
 import { createLink, verify } from "@/lib/payments/providers";
+import { receiptUrl } from "@/lib/payments/receipts";
+import { allocate, amountDueNow, nextInstalment, shortDate } from "@/lib/payments/schedule";
 import { enqueue } from "@/lib/queue";
 import { reference } from "@/lib/refs";
 import { open } from "@/lib/secret-box";
@@ -67,7 +70,7 @@ export async function createOrder(input: {
   discount = Math.min(discount, subtotal);
   const total = subtotal - discount;
 
-  let schedule: Array<{ due: string; amount: number }> = [];
+  let schedule: Instalment[] = [];
   if (input.instalmentMonths && input.instalmentMonths > 0) {
     if (input.createdBy === "ai" && !pb.payments.allowInstalments) throw new SaleError("This business does not offer instalments through the agent.");
     const maxMonths = Math.min(...items.map((i) => byId.get(i.productId)!.instalmentMonths ?? 0));
@@ -106,8 +109,16 @@ export async function createOrder(input: {
   return order;
 }
 
-/** A payment link for the order's balance (or the next instalment). */
-export async function paymentLink(input: { businessId: string; orderReference: string; provider?: "paystack" | "flutterwave"; amount?: number; by: "ai" | "human" | "api" }) {
+/** A payment link for the order's balance, or exactly what is left of the next instalment. */
+export async function paymentLink(input: {
+  businessId: string;
+  orderReference: string;
+  provider?: "paystack" | "flutterwave";
+  amount?: number;
+  by: "ai" | "human" | "api" | "system";
+  /** Plan the 6 h / 24 h unpaid-link nudges (instalment reminders plan their own). */
+  reminders?: boolean;
+}) {
   const [biz] = await db.select().from(schema.businesses).where(eq(schema.businesses.id, input.businessId));
   const [order] = await db
     .select()
@@ -115,33 +126,34 @@ export async function paymentLink(input: { businessId: string; orderReference: s
     .where(and(eq(schema.orders.businessId, input.businessId), eq(schema.orders.reference, input.orderReference)));
   if (!biz || !order) throw new SaleError("Order not found");
   if (order.status === "paid") throw new SaleError("This order is already paid.");
+  if (order.status === "cancelled" || order.status === "refunded") throw new SaleError(`This order is ${order.status}.`);
   const pb = readPlaybook(biz.playbook);
   if (input.by === "ai" && pb.approvalAbove > 0 && order.total > pb.approvalAbove) {
     throw new SaleError(`Orders above ${formatMoney(pb.approvalAbove, biz.currency)} need a person's approval first.`);
   }
   const balance = order.total - order.paid;
-  const nextDue = order.schedule.find((s) => !s.paidAt);
-  const amount = Math.min(balance, input.amount ?? nextDue?.amount ?? balance);
+  const amount = Math.min(balance, input.amount ?? amountDueNow(order));
   if (amount <= 0) throw new SaleError("Nothing left to pay on this order.");
   const provider = input.provider ?? (pb.payments.providers.find((p) => p !== "transfer") as "paystack" | "flutterwave" | undefined) ?? "paystack";
   const [contact] = await db.select().from(schema.contacts).where(eq(schema.contacts.id, order.contactId));
   const ref = reference("PAY", 8);
+  const next = nextInstalment(order.schedule);
   const link = await createLink(provider, businessKeys(biz), {
     reference: ref,
     amount,
     currency: order.currency,
     // Providers need an email; customers on WhatsApp often have none, so a per-customer placeholder is used.
-    email: contact?.email ?? `customer-${order.contactId.slice(0, 8)}@pay.seseo.app`,
+    email: contact?.email ?? placeholderEmail(order.contactId),
     phone: contact?.phone,
     name: contact?.name,
-    description: `${biz.name} order ${order.reference}`,
+    description: `${biz.name} order ${order.reference}${next && order.schedule.length > 1 ? ` (instalment due ${shortDate(next.due)})` : ""}`,
   });
   const [payment] = await db
     .insert(schema.payments)
     .values({ businessId: input.businessId, orderId: order.id, contactId: order.contactId, provider, reference: ref, amount, currency: order.currency, linkUrl: link.url, providerData: link.data })
     .returning();
   // Nudge if unpaid after 6 hours, again after 24.
-  for (const h of [6, 24]) {
+  for (const h of input.reminders === false ? [] : [6, 24]) {
     await db.insert(schema.followUps).values({
       businessId: input.businessId,
       contactId: order.contactId,
@@ -157,72 +169,106 @@ export async function paymentLink(input: { businessId: string; orderReference: s
   return { payment, order, amount };
 }
 
+/** Paystack and Flutterwave need an email; customers on WhatsApp often have none. */
+export const placeholderEmail = (contactId: string) => `customer-${contactId.slice(0, 8)}@pay.seseo.app`;
+
+/** The customer's most recent direct chat in this business, to tell them about money. */
+export async function latestDm(businessId: string, contactId: string) {
+  const [c] = await db
+    .select({ id: schema.conversations.id })
+    .from(schema.conversations)
+    .where(and(eq(schema.conversations.businessId, businessId), eq(schema.conversations.contactId, contactId), eq(schema.conversations.kind, "dm")))
+    .orderBy(sql`${schema.conversations.lastInboundAt} desc nulls last`)
+    .limit(1);
+  return c?.id ?? null;
+}
+
 /**
- * Money received: from a verified provider webhook, the test checkout, or a person confirming a transfer.
- * Idempotent on the payment reference.
+ * Money received: from a verified provider webhook, the test checkout, a person confirming a transfer, or the
+ * customer's own credit. Idempotent on the payment reference.
+ *
+ * - The order's paid amount is capped at its total; anything above becomes credit on the customer (credit_ledger).
+ * - A payment without an order (a transfer into the customer's account number with nothing open) is all credit.
+ * - Instalments are re-derived from the order's paid amount (lib/payments/schedule.ts), so part payments count.
+ * - Credit used to pay (provider "credit") is not counted again in lifetime value.
  */
-export async function markPaid(reference: string, opts: { confirmedBy: string; providerData?: Record<string, unknown>; amount?: number }) {
+export async function markPaid(reference: string, opts: { confirmedBy: string; providerData?: Record<string, unknown>; amount?: number; notify?: boolean }) {
   const result = await db.transaction(async (tx) => {
     const [p] = await tx.select().from(schema.payments).where(eq(schema.payments.reference, reference)).for("update");
     if (!p) throw new SaleError("Payment not found");
-    if (p.status === "paid") return null;
+    if (p.status === "paid" || p.status === "refunded" || p.status === "part_refunded") return null;
     const amount = opts.amount ?? p.amount;
+    const fromCredit = p.provider === "credit";
+    if (fromCredit && p.contactId) {
+      await tx.select({ id: schema.contacts.id }).from(schema.contacts).where(eq(schema.contacts.id, p.contactId)).for("update");
+      const [bal] = await tx.select({ v: sql<number>`coalesce(sum(${schema.creditLedger.amount}),0)::bigint` }).from(schema.creditLedger).where(eq(schema.creditLedger.contactId, p.contactId));
+      if (Number(bal?.v ?? 0) < amount) throw new SaleError("Not enough credit.");
+      await tx.insert(schema.creditLedger).values({ businessId: p.businessId, contactId: p.contactId, amount: -amount, currency: p.currency, reason: "applied", paymentId: p.id, orderId: p.orderId });
+    }
     await tx
       .update(schema.payments)
       .set({ status: "paid", paidAt: new Date(), confirmedBy: opts.confirmedBy, amount, providerData: { ...((p.providerData as object) ?? {}), ...(opts.providerData ?? {}) } })
       .where(eq(schema.payments.id, p.id));
     let order: typeof schema.orders.$inferSelect | undefined;
+    let credit = 0;
     if (p.orderId) {
       const [o] = await tx.select().from(schema.orders).where(eq(schema.orders.id, p.orderId)).for("update");
-      const paid = o.paid + amount;
-      let remaining = amount;
-      const schedule = o.schedule.map((s) => {
-        if (s.paidAt || remaining < s.amount) return s;
-        remaining -= s.amount;
-        return { ...s, paidAt: new Date().toISOString() };
-      });
+      const room = Math.max(0, o.total - o.paid);
+      const applied = Math.min(room, amount);
+      credit = amount - applied;
+      const paid = o.paid + applied;
       [order] = await tx
         .update(schema.orders)
-        .set({ paid, status: paid >= o.total ? "paid" : "part_paid", schedule, updatedAt: new Date() })
+        .set({ paid, status: paid >= o.total ? "paid" : "part_paid", schedule: allocate(o.schedule, paid), updatedAt: new Date() })
         .where(eq(schema.orders.id, o.id))
         .returning();
-      if (paid >= o.total) {
+      if (paid >= o.total && o.paid < o.total) {
         for (const item of o.items) {
           await tx.execute(sql`update products set stock = greatest(0, stock - ${item.qty}) where id = ${item.productId} and stock is not null`);
         }
       }
+    } else {
+      credit = amount;
     }
-    if (p.contactId) {
+    if (p.contactId && credit > 0) {
+      await tx.insert(schema.creditLedger).values({ businessId: p.businessId, contactId: p.contactId, amount: credit, currency: p.currency, reason: p.orderId ? "overpayment" : "unmatched_transfer", paymentId: p.id, orderId: p.orderId });
+    }
+    if (p.contactId && !fromCredit) {
       await tx
         .update(schema.contacts)
         .set({ lifetimeValue: sql`${schema.contacts.lifetimeValue} + ${amount}`, stage: sql`case when ${schema.contacts.stage} in ('lead','prospect','lost') then 'customer' else ${schema.contacts.stage} end` })
         .where(eq(schema.contacts.id, p.contactId));
     }
-    return { payment: { ...p, amount, status: "paid" }, order };
+    return { payment: { ...p, amount, status: "paid" }, order, credit };
   });
   if (!result) return { already: true };
-  const { payment, order } = result;
+  const { payment, order, credit } = result;
   if (payment.contactId) await cancelFollowUps(payment.contactId, "paid", order?.id);
+  const m = (n: number) => formatMoney(n, payment.currency);
+  const receipt = receiptUrl(payment.reference);
+  const extra = credit > 0 ? ` We've kept the extra ${m(credit)} as credit towards your next payment.` : "";
   if (order) {
     await emit(payment.businessId, "order.paid", { orderId: order.id, reference: order.reference, amountPaid: payment.amount, total: order.total, paid: order.paid, status: order.status, contactId: order.contactId });
-    if (order.conversationId) {
+    const convId = order.conversationId ?? (await latestDm(order.businessId, order.contactId));
+    if (convId && opts.notify !== false) {
       const left = order.total - order.paid;
+      const next = nextInstalment(order.schedule);
       await sendMessage(
-        order.conversationId,
+        convId,
         {
           text:
-            left > 0
-              ? `Thank you! We have received ${formatMoney(payment.amount, order.currency)} for order ${order.reference}. Balance: ${formatMoney(left, order.currency)}.`
-              : `Thank you! Payment for order ${order.reference} is complete. Our team will be in touch about delivery.`,
+            (left > 0
+              ? `Thank you! We have received ${m(payment.amount)} for order ${order.reference}. Balance: ${m(left)}.${next && order.schedule.length ? ` Next: ${m(Math.min(next.amount, left))} due ${shortDate(next.due)}.` : ""}`
+              : `Thank you! Payment for order ${order.reference} is complete. Our team will be in touch about delivery.`) + `${extra}\nYour receipt: ${receipt}`,
         },
-        { author: "system", meta: { paymentReference: reference } },
+        { author: "system", meta: { paymentReference: reference, receipt: true } },
       ).catch((e) => console.error("[markPaid] thank-you", e));
       // After-sale check-in a week later.
       if (left <= 0) {
         await db.insert(schema.followUps).values({
           businessId: order.businessId,
           contactId: order.contactId,
-          conversationId: order.conversationId,
+          conversationId: convId,
           kind: "after_sale",
           dueAt: new Date(Date.now() + 7 * 86400_000),
           brief: `Ask how they are finding their purchase (${order.items.map((i) => i.name).join(", ")}). Invite a review and ask if they know anyone who needs the same.`,
@@ -234,8 +280,13 @@ export async function markPaid(reference: string, opts: { confirmedBy: string; p
     }
     const ref = (order.attribution as { referral?: { ctwaClid?: string } }).referral;
     if (ref?.ctwaClid) await enqueue("conversion.send", { orderId: order.id, paymentId: payment.id }, { businessId: order.businessId });
+  } else if (payment.contactId && opts.notify !== false) {
+    const convId = await latestDm(payment.businessId, payment.contactId);
+    if (convId) {
+      await sendMessage(convId, { text: `Thank you! We have received ${m(payment.amount)}. You have no unpaid order right now, so we've kept it as credit for your next purchase.\nYour receipt: ${receipt}` }, { author: "system", meta: { paymentReference: reference, receipt: true } }).catch((e) => console.error("[markPaid] credit", e));
+    }
   }
-  return { already: false, order };
+  return { already: false, order, credit };
 }
 
 /** Customer sent a transfer receipt: store it and ask a person to check the bank before confirming. */
@@ -277,7 +328,13 @@ export async function confirmFromProvider(provider: "paystack" | "flutterwave", 
     await db.update(schema.payments).set({ status: "pending_review", providerData: v.raw }).where(eq(schema.payments.id, p.id));
     return { ignored: "amount lower than expected; sent for review" };
   }
-  return markPaid(reference, { confirmedBy: provider, providerData: v.raw, amount: v.amount });
+  const r = await markPaid(reference, { confirmedBy: provider, providerData: v.raw, amount: v.amount });
+  // A reusable card from a verified Paystack payment can be offered for instalment auto-debit (only with consent).
+  if (provider === "paystack" && !r.already && p.contactId) {
+    const { rememberCard } = await import("@/lib/payments/collections");
+    await rememberCard(p.businessId, p.contactId, v.raw, r.order ?? null).catch((e) => console.error("[confirm] card", e));
+  }
+  return r;
 }
 
 /**

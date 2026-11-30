@@ -25,6 +25,8 @@ export type JobKind =
   | "contact.summarize"
   | "booking.notify"
   | "post.tiktok"
+  | "collections.run"
+  | "autodebit.charge"
   | "sweep";
 
 export type EnqueueOpts = {

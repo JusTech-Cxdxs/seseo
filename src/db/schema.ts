@@ -371,8 +371,11 @@ export const orders = pgTable(
     createdBy: text("created_by").notNull().default("ai"),
     /** Attribution: which ad, post, partner or campaign led here. */
     attribution: jsonb("attribution").notNull().default({}),
-    /** Instalment plan, if any: [{due: "2026-12-01", amount}] */
-    schedule: jsonb("schedule").$type<Array<{ due: string; amount: number; paidAt?: string }>>().notNull().default([]),
+    /**
+     * Instalment plan, if any: [{due: "2026-12-01", amount}]. `paid` is what has gone into this instalment so far
+     * (see lib/payments/schedule.ts), `lateFee` a fee added when it went overdue (business setting, off by default).
+     */
+    schedule: jsonb("schedule").$type<Instalment[]>().notNull().default([]),
     note: text("note"),
     createdAt: created(),
     updatedAt: updated(),
@@ -746,4 +749,176 @@ export const usage = pgTable(
     tokensOut: bigint("tokens_out", { mode: "number" }).notNull().default(0),
   },
   (t) => [primaryKey({ columns: [t.businessId, t.month] })],
+);
+
+// ---------------- payments (feat/payments)
+
+/** One instalment of an order's schedule (orders.schedule). Money in minor units. */
+export type Instalment = {
+  due: string;
+  amount: number;
+  paidAt?: string;
+  /** Paid into this instalment so far (part payments). */
+  paid?: number;
+  /** Late fee added when it went overdue; owed on top of `amount` unless waived. */
+  lateFee?: number;
+  lateFeeWaived?: boolean;
+  /** The due date before the first reschedule. */
+  originalDue?: string;
+};
+
+/**
+ * How a business collects money: personal account numbers (dedicated virtual accounts), card auto-debit,
+ * instalment reminders, late fees and what customers may reschedule on their own. One row per business;
+ * missing row = the defaults below (virtual accounts off, late fees off).
+ */
+export const collectionSettings = pgTable("collection_settings", {
+  businessId: text("business_id").primaryKey().references(() => businesses.id, { onDelete: "cascade" }),
+  /** Offer each customer their own account number (Paystack DVA / Flutterwave virtual account). */
+  virtualAccounts: boolean("virtual_accounts").notNull().default(false),
+  /** paystack | flutterwave */
+  virtualAccountProvider: text("virtual_account_provider").notNull().default("paystack"),
+  /** Paystack preferred_bank slug: wema-bank | titan-paystack (test-bank in test mode). */
+  preferredBank: text("preferred_bank").notNull().default("wema-bank"),
+  /** Offer card auto-debit for instalments to customers who opt in. */
+  autoDebit: boolean("auto_debit").notNull().default(true),
+  /** Instalment reminders 3 and 1 days before, and 1, 3 and 7 days overdue. */
+  reminders: boolean("reminders").notNull().default(true),
+  lateFeeEnabled: boolean("late_fee_enabled").notNull().default(false),
+  /** Late fee in basis points of the instalment (500 = 5%) plus a flat amount. */
+  lateFeeBps: integer("late_fee_bps").notNull().default(0),
+  lateFeeFlat: money("late_fee_flat").notNull().default(0),
+  lateFeeAfterDays: integer("late_fee_after_days").notNull().default(3),
+  /** How many days a customer may push a due date on their own through the agent (0 = always a person). */
+  customerRescheduleDays: integer("customer_reschedule_days").notNull().default(0),
+  customerReschedulesPerOrder: integer("customer_reschedules_per_order").notNull().default(1),
+  /** Local day the daily collection run last ran ("2026-11-30"). */
+  lastRunDay: text("last_run_day"),
+  updatedAt: updated(),
+});
+
+/** A customer's own account number. Created only after the customer agreed in chat (consent stored). */
+export const virtualAccounts = pgTable(
+  "virtual_accounts",
+  {
+    id: id(),
+    businessId: biz(),
+    contactId: text("contact_id").notNull().references(() => contacts.id, { onDelete: "cascade" }),
+    /** paystack | flutterwave */
+    provider: text("provider").notNull(),
+    /** pending (waiting for the provider) | needs_validation (provider wants identity checks) | active | failed | deactivated */
+    status: text("status").notNull().default("pending"),
+    /** Paystack customer code (CUS_...) or Flutterwave order_ref. */
+    providerCustomer: text("provider_customer"),
+    /** Paystack dedicated account id or Flutterwave tx_ref used to create the account. */
+    providerRef: text("provider_ref"),
+    accountNumber: text("account_number"),
+    accountName: text("account_name"),
+    bankName: text("bank_name"),
+    /** Plain-language reason when it failed or needs validation, shown to the owner. */
+    failureReason: text("failure_reason"),
+    consentAt: timestamp("consent_at", { withTimezone: true }).notNull(),
+    consentMessageId: text("consent_message_id"),
+    raw: jsonb("raw").notNull().default({}),
+    createdAt: created(),
+    updatedAt: updated(),
+  },
+  (t) => [
+    uniqueIndex("virtual_accounts_contact_uq").on(t.businessId, t.contactId, t.provider),
+    index("virtual_accounts_number_idx").on(t.provider, t.accountNumber),
+    index("virtual_accounts_customer_idx").on(t.provider, t.providerCustomer),
+  ],
+);
+
+/**
+ * A reusable card authorization from a verified Paystack card payment. Only used for auto-debit once the
+ * customer agreed (consentAt). The authorization code is sealed; only last4/bank/brand are ever shown.
+ */
+export const cardAuthorizations = pgTable(
+  "card_authorizations",
+  {
+    id: id(),
+    businessId: biz(),
+    contactId: text("contact_id").notNull().references(() => contacts.id, { onDelete: "cascade" }),
+    provider: text("provider").notNull().default("paystack"),
+    /** Sealed authorization_code. */
+    authorization: text("authorization").notNull(),
+    /** Paystack's card signature: the same card seen twice is stored once. */
+    signature: text("signature").notNull(),
+    email: text("email").notNull(),
+    last4: text("last4"),
+    bank: text("bank"),
+    brand: text("brand"),
+    expMonth: text("exp_month"),
+    expYear: text("exp_year"),
+    reusable: boolean("reusable").notNull().default(false),
+    /** The customer agreed to be charged automatically on due dates. Null = not (yet) agreed. */
+    consentAt: timestamp("consent_at", { withTimezone: true }),
+    /** active | revoked */
+    status: text("status").notNull().default("active"),
+    createdAt: created(),
+  },
+  (t) => [uniqueIndex("card_auth_uq").on(t.businessId, t.contactId, t.signature)],
+);
+
+/** Money a customer has with the business beyond what they owe (over-payments), and its use. Signed amounts. */
+export const creditLedger = pgTable(
+  "credit_ledger",
+  {
+    id: id(),
+    businessId: biz(),
+    contactId: text("contact_id").notNull().references(() => contacts.id, { onDelete: "cascade" }),
+    amount: money("amount").notNull(),
+    currency: text("currency").notNull().default("NGN"),
+    /** overpayment | unmatched_transfer | applied | refund | adjustment */
+    reason: text("reason").notNull(),
+    paymentId: text("payment_id"),
+    orderId: text("order_id"),
+    createdAt: created(),
+  },
+  (t) => [index("credit_ledger_contact_idx").on(t.contactId), uniqueIndex("credit_ledger_payment_uq").on(t.paymentId, t.reason)],
+);
+
+/** Refunds and part refunds, always started by a person with payments.confirm and a reason. */
+export const refunds = pgTable(
+  "refunds",
+  {
+    id: id(),
+    businessId: biz(),
+    paymentId: text("payment_id").notNull().references(() => payments.id),
+    orderId: text("order_id"),
+    contactId: text("contact_id"),
+    provider: text("provider").notNull(),
+    amount: money("amount").notNull(),
+    currency: text("currency").notNull().default("NGN"),
+    reason: text("reason").notNull(),
+    /** pending | processed | failed | manual (paid back outside a provider, e.g. a bank transfer) */
+    status: text("status").notNull().default("pending"),
+    providerRef: text("provider_ref"),
+    requestedBy: text("requested_by").notNull(),
+    raw: jsonb("raw").notNull().default({}),
+    createdAt: created(),
+    updatedAt: updated(),
+  },
+  (t) => [index("refunds_payment_idx").on(t.paymentId), index("refunds_business_idx").on(t.businessId, t.createdAt)],
+);
+
+/**
+ * What the collections run did for one instalment (reminders, late fee, auto-debit attempts). Unique per
+ * instalment, due date and kind, so a rerun never sends a reminder twice or charges a card twice.
+ */
+export const instalmentEvents = pgTable(
+  "instalment_events",
+  {
+    id: id(),
+    businessId: biz(),
+    orderId: text("order_id").notNull().references(() => orders.id, { onDelete: "cascade" }),
+    idx: integer("idx").notNull(),
+    due: text("due").notNull(),
+    /** remind:-3 | remind:-1 | remind:+1 | remind:+3 | remind:+7 | late_fee | autodebit:1.. | credit */
+    kind: text("kind").notNull(),
+    detail: jsonb("detail").notNull().default({}),
+    createdAt: created(),
+  },
+  (t) => [uniqueIndex("instalment_events_uq").on(t.orderId, t.idx, t.due, t.kind), index("instalment_events_business_idx").on(t.businessId, t.createdAt)],
 );

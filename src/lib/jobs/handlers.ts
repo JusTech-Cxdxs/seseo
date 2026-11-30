@@ -89,6 +89,16 @@ export async function runJob(job: ClaimedJob) {
     case "contact.enrich":
       await enrichContact(String(p.contactId), String(p.channelId), String(p.handle));
       return;
+    case "collections.run": {
+      const { runCollections } = await import("@/lib/payments/collections");
+      await runCollections(String(p.businessId));
+      return;
+    }
+    case "autodebit.charge": {
+      const { chargeInstalment } = await import("@/lib/payments/collections");
+      await chargeInstalment({ orderId: String(p.orderId), idx: Number(p.idx), due: String(p.due), attempt: Number(p.attempt) || 1 });
+      return;
+    }
     case "sweep":
       await sweep();
       return;
@@ -119,5 +129,7 @@ export async function sweep() {
     for (const id of ids) await planBirthdays(id);
   }
   await escalateWaiting();
+  const { dueCollectionRuns } = await import("@/lib/payments/collections");
+  for (const r of await dueCollectionRuns()) await enqueue("collections.run", { businessId: r.businessId }, { businessId: r.businessId, dedupeKey: `collect:${r.businessId}:${r.day}` });
   if (Math.random() < 0.02) await prune();
 }

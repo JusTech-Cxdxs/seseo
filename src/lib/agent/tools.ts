@@ -1,4 +1,4 @@
-import { and, eq, inArray } from "drizzle-orm";
+import { and, asc, eq, inArray } from "drizzle-orm";
 import { db, schema } from "@/db";
 import type { ToolDef } from "@/lib/ai/llm";
 import { availability, book, BookingError, cancelBooking, reschedule } from "@/lib/bookings";
@@ -6,6 +6,9 @@ import { handoff } from "@/lib/conversations";
 import { formatMoney } from "@/lib/money";
 import { normalizePhone } from "@/lib/phone";
 import { formatLocal } from "@/lib/time";
+import { cardLabel, collectionSettings, customerBalance, rescheduleInstalment, setAutoDebit } from "@/lib/payments/collections";
+import { amountDueNow, nextInstalment, shortDate } from "@/lib/payments/schedule";
+import { requestVirtualAccount, virtualAccountOf } from "@/lib/payments/virtual-accounts";
 import { createOrder, paymentLink, SaleError } from "@/lib/sales";
 import { allowedFact } from "./memory";
 import { searchKnowledge, searchProducts, type AgentContext } from "./context";
@@ -102,6 +105,35 @@ export const TOOL_DEFS: ToolDef[] = [
     input_schema: { type: "object", properties: { order_reference: { type: "string" } }, required: ["order_reference"] },
   },
   {
+    name: "pay_by_transfer",
+    description:
+      "How the customer can pay by bank transfer. Uses their own personal account number when the business offers them (transfers are matched automatically, no receipt needed), otherwise the business's bank account. Creating a personal account number needs the customer's clear yes: call first without consent; if it says to ask, ask them, and only call again with consent=true after they agree.",
+    input_schema: {
+      type: "object",
+      properties: { order_reference: { type: "string", description: "Defaults to their oldest unpaid order" }, consent: { type: "boolean", description: "true only after the customer clearly agreed to a personal account number" } },
+    },
+  },
+  {
+    name: "my_balance",
+    description: "What the customer still owes on each open order, what they have paid, the next instalment and due date, and any credit. Use for 'how much do I still owe?' or 'what's my balance?'.",
+    input_schema: { type: "object", properties: {} },
+  },
+  {
+    name: "request_reschedule",
+    description:
+      "The customer asks to pay an instalment later (e.g. 'can I pay the rest next month?'). Moves the next due date only within the business's rules; if it refuses, tell them kindly a person will decide and use handoff_to_human.",
+    input_schema: {
+      type: "object",
+      properties: { order_reference: { type: "string" }, new_date: { type: "string", description: "YYYY-MM-DD the customer asked for" }, reason: { type: "string" } },
+      required: ["new_date"],
+    },
+  },
+  {
+    name: "auto_debit",
+    description: "Record the customer's yes or no to having their saved card charged automatically on each instalment due date. Only when they clearly answer.",
+    input_schema: { type: "object", properties: { agree: { type: "boolean" } }, required: ["agree"] },
+  },
+  {
     name: "schedule_follow_up",
     description: "Plan a message for later, e.g. when the customer says 'after payday' or 'remind me Friday'.",
     input_schema: {
@@ -121,6 +153,16 @@ export const TOOL_DEFS: ToolDef[] = [
     input_schema: { type: "object", properties: { reason: { type: "string" }, priority: { type: "integer", enum: [1, 2, 3] } }, required: ["reason"] },
   },
 ];
+
+/** The customer's order by reference, or their oldest unpaid one. */
+async function openOrder(businessId: string, contactId: string, ref: string) {
+  const rows = await db
+    .select()
+    .from(schema.orders)
+    .where(and(eq(schema.orders.businessId, businessId), eq(schema.orders.contactId, contactId), inArray(schema.orders.status, ["pending", "part_paid"])))
+    .orderBy(asc(schema.orders.createdAt));
+  return (ref ? rows.find((o) => o.reference === ref.toUpperCase()) : undefined) ?? rows[0] ?? null;
+}
 
 export type ToolOutcome = { ok: boolean; data: unknown; /** amounts the reply may quote */ amounts?: number[]; links?: string[]; handedOff?: boolean };
 
@@ -258,14 +300,75 @@ export async function runTool(name: string, input: Record<string, unknown>, ctx:
         if (!o) return { ok: false, data: "Order not found." };
         return {
           ok: true,
-          amounts: [o.total - o.paid, o.total],
+          amounts: [amountDueNow(o), o.total - o.paid, o.total],
           data: {
             ...bank,
-            amount: formatMoney(o.total - o.paid, o.currency),
+            amount: formatMoney(amountDueNow(o), o.currency),
             narration: o.reference,
             note: "Ask them to send the transfer receipt here. A person confirms it with the bank; never say it is confirmed yourself.",
           },
         };
+      }
+      case "pay_by_transfer": {
+        const o = await openOrder(b.id, ctx.contact.id, str(input.order_reference));
+        if (!o) return { ok: false, data: "No unpaid order. Create the order first." };
+        const due = amountDueNow(o);
+        const amount = formatMoney(due, o.currency);
+        const settings = await collectionSettings(b.id);
+        const bank = ctx.playbook.payments.bank;
+        const businessBank = bank.accountNumber
+          ? { ok: true, amounts: [due, o.total - o.paid, o.total], data: { ...bank, amount, narration: o.reference, note: "Ask them to send the transfer receipt here. A person confirms it with the bank; never say it is confirmed yourself." } }
+          : { ok: false, data: "No bank account is set up. Offer the payment link, or hand over." };
+        if (!settings.virtualAccounts) return businessBank;
+        let va = await virtualAccountOf(b.id, ctx.contact.id);
+        if (!va || va.status === "failed") {
+          if (input.consent !== true) {
+            return {
+              ok: true,
+              amounts: [due],
+              data: {
+                askConsent: true,
+                say: "Ask whether they'd like a personal account number just for them: transfers to it are matched to their order automatically and they get a receipt, no need to send proof. Wait for a clear yes, then call pay_by_transfer with consent=true.",
+                orderReference: o.reference,
+                amount,
+              },
+            };
+          }
+          va = await requestVirtualAccount({ businessId: b.id, contactId: ctx.contact.id, consentMessageId: ctx.history.filter((m) => m.direction === "in").at(-1)?.id ?? null });
+          ctx.virtualAccount = va;
+        }
+        if (va.status === "active") {
+          return {
+            ok: true,
+            amounts: [due, o.total - o.paid, o.total],
+            data: { personalAccount: true, bank: va.bankName, accountNumber: va.accountNumber, accountName: va.accountName, amount, orderReference: o.reference, note: "Their own account number: transfers are matched automatically and a receipt is sent here. No proof needed. Never say a payment arrived." },
+          };
+        }
+        if (va.status === "pending") return { ok: true, amounts: [due], data: { pending: true, say: "Their personal account number is being created and will be sent here shortly. Meanwhile offer the payment link.", amount } };
+        // Needs identity checks or failed: the business's own bank account still works.
+        return businessBank.ok ? { ...businessBank, data: { ...(businessBank.data as object), personalAccount: false, why: "A personal account number isn't available for them yet." } } : businessBank;
+      }
+      case "my_balance": {
+        const bal = await customerBalance(b.id, ctx.contact.id, b.timezone);
+        return {
+          ok: true,
+          amounts: [bal.owed, bal.credit, ...bal.orders.flatMap((o) => [o.total, o.paid, o.balance, o.dueNow])],
+          data: bal.orders.length || bal.credit
+            ? { orders: bal.orders.map((o) => ({ reference: o.reference, statement: o.statement })), totalOwed: formatMoney(bal.owed, b.currency), credit: bal.credit ? formatMoney(bal.credit, b.currency) : null }
+            : "They owe nothing right now.",
+        };
+      }
+      case "request_reschedule": {
+        const o = await openOrder(b.id, ctx.contact.id, str(input.order_reference));
+        const next = o ? nextInstalment(o.schedule) : null;
+        if (!o || !next) return { ok: false, data: "No unpaid instalment to move. Hand over if they need something else." };
+        const updated = await rescheduleInstalment({ businessId: b.id, orderId: o.id, idx: next.idx, newDue: str(input.new_date), reason: str(input.reason) || "Customer asked in chat", actor: "ai", byCustomer: true });
+        const n = nextInstalment(updated.schedule);
+        return { ok: true, amounts: [n?.amount ?? 0, updated.total - updated.paid], data: { moved: true, reference: o.reference, newDue: n ? shortDate(n.due) : str(input.new_date), amount: n ? formatMoney(n.amount, o.currency) : null } };
+      }
+      case "auto_debit": {
+        const r = await setAutoDebit(b.id, ctx.contact.id, input.agree === true);
+        return { ok: true, data: r.on ? { on: true, card: cardLabel(r.card), note: "Tell them we'll remind them before each charge and they can stop it any time." } : { on: false } };
       }
       case "schedule_follow_up": {
         const when = new Date(str(input.when));

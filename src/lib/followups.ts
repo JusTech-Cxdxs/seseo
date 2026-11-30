@@ -6,6 +6,7 @@ import { writeFollowUp } from "@/lib/agent/engine";
 import { adapter, inWindow } from "@/lib/channels";
 import { sendMessage } from "@/lib/conversations";
 import { env } from "@/lib/env";
+import { owedOn } from "@/lib/payments/schedule";
 import { localDay } from "@/lib/time";
 
 /**
@@ -43,7 +44,7 @@ export async function runFollowUp(id: string) {
   const text = f.fixedText ?? (await writeFollowUp(conversationId, f.brief)) ?? f.brief;
   const [biz] = await db.select().from(schema.businesses).where(eq(schema.businesses.id, f.businessId));
   const products = await db.select({ price: schema.products.price }).from(schema.products).where(eq(schema.products.businessId, f.businessId));
-  const orders = await db.select({ total: schema.orders.total, paid: schema.orders.paid }).from(schema.orders).where(eq(schema.orders.contactId, f.contactId));
+  const orders = await db.select({ total: schema.orders.total, paid: schema.orders.paid, schedule: schema.orders.schedule }).from(schema.orders).where(eq(schema.orders.contactId, f.contactId));
   const pays = await db.select({ amount: schema.payments.amount, link: schema.payments.linkUrl }).from(schema.payments).where(eq(schema.payments.contactId, f.contactId));
   const hosts = new Set([new URL(env.appUrl).hostname, "checkout.paystack.com", "paystack.com", "checkout.flutterwave.com", "flutterwave.com"]);
   const site = readPlaybook(biz.playbook).website;
@@ -54,7 +55,11 @@ export async function runFollowUp(id: string) {
   }
   const check = checkReply(text, {
     allowedHosts: [...hosts],
-    knownAmounts: [...products.map((p) => p.price), ...orders.flatMap((o) => [o.total, o.total - o.paid]), ...pays.map((p) => p.amount)],
+    knownAmounts: [
+      ...products.map((p) => p.price),
+      ...orders.flatMap((o) => [o.total, o.total - o.paid, o.paid, ...o.schedule.flatMap((s) => [s.amount, s.lateFee ?? 0, owedOn(s) - (s.paid ?? 0)])]),
+      ...pays.map((p) => p.amount),
+    ],
     paymentConfirmed: false,
     maxLength: MAX_LENGTH[channel.kind] ?? 1000,
   });
