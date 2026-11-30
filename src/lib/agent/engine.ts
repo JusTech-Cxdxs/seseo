@@ -14,6 +14,7 @@ import { handoffText, offlineReply, type Draft } from "./offline";
 import { systemPrompt } from "./prompt";
 import { runTool, TOOL_DEFS, type ToolOutcome } from "./tools";
 import { receiptFromMessage } from "@/lib/sales";
+import { customerText, decideVoice, queueTranscripts, transcriptOf, TYPE_IT_TEXT } from "@/lib/voice";
 
 const RECEIPT_TEXT: Record<string, (ref: string) => string> = {
   en: (r) => `Thank you! We've received your receipt for order ${r}. Our team will confirm the transfer with the bank and let you know shortly.`,
@@ -39,9 +40,26 @@ export async function runAgent(conversationId: string, opts: { commentId?: strin
   const lastOut = [...ctx.history].reverse().findIndex((m) => m.direction === "out" && m.status !== "draft" && m.status !== "discarded");
   const pending = (lastOut === -1 ? ctx.history : ctx.history.slice(ctx.history.length - lastOut)).filter((m) => m.direction === "in");
   if (!pending.length) return { skipped: "nothing new" };
-  const text = pending.map((m) => m.body).join("\n").trim();
+  const text = pending.map((m) => customerText(m)).join("\n").trim();
   const buttonId = (pending.at(-1)?.meta as { buttonId?: string } | undefined)?.buttonId;
   const lang = ctx.contact.language && ctx.contact.language !== "en" ? (ctx.contact.language as ReturnType<typeof detectLanguage>) : detectLanguage(text);
+
+  // Voice notes: wait for the transcript, or ask them to type (and hand over after two in a row).
+  const voice = decideVoice(pending, ctx.history);
+  if (voice.action === "wait") {
+    await queueTranscripts(business.id, conversationId, voice.messageIds);
+    return { waiting: "transcript" };
+  }
+  if (voice.action === "handoff") {
+    await handoff(conversationId, "Customer is sending voice notes and they can't be transcribed", 1);
+    await sendMessage(conversationId, { text: handoffText(lang) }, { author: "ai", meta: { guard: "voice_handoff" } });
+    return { handedOff: "voice notes" };
+  }
+  if (voice.action === "ask_to_type") {
+    await sendMessage(conversationId, { text: TYPE_IT_TEXT[lang] ?? TYPE_IT_TEXT.en }, { author: "ai", meta: { guard: "voice_note" } });
+    await db.update(schema.conversations).set({ status: "waiting_customer" }).where(eq(schema.conversations.id, conversationId));
+    return { askedToType: true };
+  }
   const started = Date.now();
   const notes: string[] = [];
 
@@ -220,7 +238,7 @@ async function modelReply(ctx: NonNullable<Awaited<ReturnType<typeof loadContext
   const messages: LlmMessage[] = [];
   for (const m of ctx.history.slice(-16).filter((x) => x.status !== "draft")) {
     const role = m.direction === "in" ? "user" : "assistant";
-    const content = m.direction === "in" ? `<customer>${m.body}</customer>` : m.body;
+    const content = m.direction === "in" ? `<customer>${transcriptOf(m) ? `(voice note) ${customerText(m)}` : m.body}</customer>` : m.body;
     const last = messages.at(-1);
     if (last && last.role === role && typeof last.content === "string") last.content += `\n${content}`;
     else messages.push({ role, content });

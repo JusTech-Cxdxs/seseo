@@ -28,7 +28,10 @@ export type JobKind =
   | "sweep"
   | "linkedin.sync"
   | "linkedin.leads"
-  | "linkedin.stats";
+  | "linkedin.stats"
+  | "broadcast.dispatch"
+  | "broadcast.batch"
+  | "voice.transcribe";
 
 export type EnqueueOpts = {
   businessId?: string | null;

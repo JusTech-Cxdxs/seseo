@@ -10,9 +10,18 @@ import { markRead } from "@/lib/conversations";
 import { requireWorkspace } from "@/lib/auth";
 import { adapter, inWindow } from "@/lib/channels";
 import { formatLocal } from "@/lib/time";
+import type { VoiceMeta } from "@/lib/voice";
 import { InboxList } from "../../inbox-list";
 
 export const metadata = { title: "Conversation" };
+
+/** The words of a customer's voice note, under the player (lib/voice.ts). */
+function VoiceTranscript({ meta }: { meta: VoiceMeta }) {
+  if (meta.transcript) return <p className="mt-1 max-w-64 text-xs italic" data-testid="voice-transcript">“{meta.transcript}”</p>;
+  if (meta.transcriptStatus === "pending") return <p className="mt-1 text-[11px] opacity-70">Transcribing…</p>;
+  if (meta.transcriptStatus === "failed") return <p className="mt-1 text-[11px] opacity-70">No transcript: {meta.transcriptError ?? "transcription failed"}</p>;
+  return null;
+}
 
 export default async function ConversationPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ f?: string; ch?: string; q?: string }> }) {
   const ws = await requireWorkspace("inbox.read");
@@ -146,7 +155,10 @@ export default async function ConversationPage({ params, searchParams }: { param
                       // eslint-disable-next-line @next/next/no-img-element -- private media served by our own route
                       <img key={i} src={`/app/media/${m.id}?i=${i}`} alt={at.caption ?? "Picture from the customer"} className="mb-1 max-h-64 rounded-xl" loading="lazy" />
                     ) : at.type === "audio" ? (
-                      <audio key={i} controls preload="none" src={`/app/media/${m.id}?i=${i}`} className="mb-1 w-64" />
+                      <div key={i} className="mb-1">
+                        <audio controls preload="none" src={`/app/media/${m.id}?i=${i}`} className="w-64" />
+                        <VoiceTranscript meta={m.meta as VoiceMeta} />
+                      </div>
                     ) : at.type === "video" ? (
                       <video key={i} controls preload="none" src={`/app/media/${m.id}?i=${i}`} className="mb-1 max-h-64 rounded-xl" />
                     ) : at.type === "document" ? (

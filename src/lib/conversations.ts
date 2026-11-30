@@ -347,6 +347,8 @@ export async function deliver(messageId: string) {
   } catch (e) {
     const retryable = e instanceof ChannelError ? e.retryable : true;
     await db.update(schema.messages).set({ status: retryable ? "queued" : "failed", error: e instanceof Error ? e.message : String(e) }).where(eq(schema.messages.id, m.id));
+    // A broadcast that can't reach someone is reported on the broadcast, not flagged in the inbox.
+    if (!retryable && meta.broadcastId) return;
     if (!retryable) {
       await db.update(schema.conversations).set({ status: "needs_human", handoffReason: `Message not delivered: ${e instanceof Error ? e.message : e}` }).where(eq(schema.conversations.id, conv.id));
       return;
