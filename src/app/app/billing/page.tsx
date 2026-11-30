@@ -5,7 +5,7 @@ import { ActionForm, Submit } from "@/components/forms";
 import { CHANNEL_META, Money, PageHeader, Status } from "@/components/ui";
 import { payInvoice, selectLicence, selectPlan, setAutoCharge, setBillingEmail, toggleCancel } from "@/lib/actions/billing";
 import { requireWorkspace } from "@/lib/auth";
-import { access, banner, billingEmail, confirmReturn, licenceSchedule, quote, savedAuthorization } from "@/lib/billing/core";
+import { access, billingEmail, confirmReturn, licenceSchedule, quote, savedAuthorization } from "@/lib/billing/core";
 import { billingConfig, DAY } from "@/lib/billing/config";
 import { ALL_CHANNELS, PLANS, planInfo } from "@/lib/pricing";
 
@@ -24,14 +24,13 @@ function Bar({ value, max, testId }: { value: number; max: number; testId?: stri
 }
 
 /** The owner's billing page: plan, trial, usage against the plan, paying, the card, invoices. */
-export default async function BillingPage({ searchParams }: { searchParams: Promise<{ reference?: string; paid?: string; error?: string }> }) {
+export default async function BillingPage({ searchParams }: { searchParams: Promise<{ reference?: string; paid?: string; error?: string; pilot?: string }> }) {
   const ws = await requireWorkspace("billing.manage");
   const sp = await searchParams;
   const accountId = ws.account.id;
   const returned = sp.reference ? await confirmReturn(accountId, sp.reference) : false;
   const a = await access(accountId);
   const b = a.billing;
-  const note = banner(a);
   const invoices = await db.select().from(schema.platformInvoices).where(eq(schema.platformInvoices.accountId, accountId)).orderBy(desc(schema.platformInvoices.dueAt)).limit(100);
   const open = invoices.filter((i) => i.status === "open").sort((x, y) => x.dueAt.getTime() - y.dueAt.getTime());
   const [counts] = await db.select({ n: sql<number>`count(*)::int` }).from(schema.businesses).where(eq(schema.businesses.accountId, accountId));
@@ -48,8 +47,8 @@ export default async function BillingPage({ searchParams }: { searchParams: Prom
       <PageHeader title="Billing" subtitle={`${ws.account.name} · your Seseo plan, payments and invoices`} />
 
       {sp.paid || returned ? <p role="status" className="rounded-xl bg-ok-soft px-4 py-3 text-sm text-ok" data-testid="billing-paid">Thank you: payment received.</p> : null}
+      {sp.pilot ? <p role="status" className="rounded-xl bg-ok-soft px-4 py-3 text-sm text-ok">Your 30-day guided pilot has started. Your payment schedule is below: pay whenever you&apos;re ready, or let us charge your saved card on each due date.</p> : null}
       {sp.error ? <p role="alert" className="rounded-xl bg-bad-soft px-4 py-3 text-sm text-bad">{sp.error === "card" ? "Your saved card was declined. Pay by card or transfer through Paystack instead." : "We couldn't start the payment. Please try again."}</p> : null}
-      {note ? <p className={`rounded-xl px-4 py-3 text-sm ${note.tone === "bad" ? "bg-bad-soft text-bad" : note.tone === "warn" ? "bg-warn-soft text-warn" : "bg-brand-soft text-brand"}`}>{note.text}</p> : null}
 
       <section className="grid gap-4 md:grid-cols-3" aria-label="Your plan">
         <div className="card p-5 md:col-span-2" data-testid="billing-plan">

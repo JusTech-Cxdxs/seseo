@@ -229,7 +229,7 @@ async function createInvoice(
     .insert(schema.platformInvoices)
     .values({
       accountId: input.accountId,
-      number: `SES-${input.dueAt.getUTCFullYear()}-${seq.n.padStart(6, "0")}`,
+      number: `SES-${new Date().getUTCFullYear()}-${seq.n.padStart(6, "0")}`,
       reference: reference("SESINV", 8),
       kind: input.kind,
       plan: input.plan,
@@ -259,6 +259,9 @@ export async function openInvoices(accountId: string) {
 export async function choosePlan(accountId: string, plan: "starter" | "growth", now = new Date()) {
   const b = await refresh(accountId, now);
   if (b.plan === "enterprise" && b.status !== "read_only") throw new BillingError("Enterprise accounts are on a licence. Talk to us to change it.");
+  const [n] = await db.select({ n: sql<number>`count(*)::int` }).from(schema.businesses).where(eq(schema.businesses.accountId, accountId));
+  const fits = limitsFor(plan).businesses;
+  if (Number(n?.n ?? 0) > fits) throw new BillingError(`${planInfo(plan)!.name} is for ${fits} business${fits === 1 ? "" : "es"}; this account has ${n.n}. Choose Growth, or remove businesses first.`);
   const paidUp = SUB_PLANS.includes(b.plan) && b.currentPeriodEnd && b.currentPeriodEnd > now;
   if (paidUp && b.plan === plan) {
     await db.update(schema.accountBilling).set({ pendingPlan: null, cancelAtPeriodEnd: false, updatedAt: now }).where(eq(schema.accountBilling.accountId, accountId));

@@ -47,7 +47,7 @@ export async function selectLicence(_: FormState, form: FormData): Promise<FormS
     return say(e);
   }
   revalidatePath("/app", "layout");
-  return { ok: "Your 30-day guided pilot has started. Your payment schedule is below; pay whenever you're ready." };
+  redirect("/app/billing?pilot=1");
 }
 
 /** Pay one invoice: the saved card when asked for, otherwise Paystack's checkout. */

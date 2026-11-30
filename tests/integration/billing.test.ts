@@ -272,6 +272,7 @@ describe("plan limits", () => {
     await assertChannelAllowed(business.id, "tiktok");
     await createBusiness({ accountId: account.id, name: "Second", industry: "retail" });
     await assertCanAddBusiness(account.id);
+    await expect(choosePlan(account.id, "starter")).rejects.toThrow(/Starter is for 1 business; this account has 2/);
     // Starter: one business, the four core channels.
     await setBilling(account.id, { plan: "starter", status: "active", currentPeriodEnd: new Date(Date.now() + 20 * DAY) });
     await expect(assertCanAddBusiness(account.id)).rejects.toThrow(/allows 1 business/);
