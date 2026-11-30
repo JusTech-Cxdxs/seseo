@@ -92,6 +92,21 @@ export async function runJob(job: ClaimedJob) {
     case "sweep":
       await sweep();
       return;
+    case "linkedin.sync": {
+      const { syncLinkedInComments } = await import("@/lib/channels/linkedin-sync");
+      await syncLinkedInComments(String(p.channelId));
+      return;
+    }
+    case "linkedin.leads": {
+      const { syncLinkedInLeads } = await import("@/lib/channels/linkedin-sync");
+      await syncLinkedInLeads(String(p.channelId), { leadId: p.leadId ? String(p.leadId) : undefined });
+      return;
+    }
+    case "linkedin.stats": {
+      const { syncLinkedInStats } = await import("@/lib/channels/linkedin-sync");
+      await syncLinkedInStats(String(p.channelId));
+      return;
+    }
     default:
       throw new Error(`No handler for ${job.kind}`);
   }
@@ -120,4 +135,7 @@ export async function sweep() {
   }
   await escalateWaiting();
   if (Math.random() < 0.02) await prune();
+  // LinkedIn: comments every 10 minutes, lead forms every 15, Page analytics daily.
+  const { planLinkedInJobs } = await import("@/lib/channels/linkedin-sync");
+  await planLinkedInJobs();
 }

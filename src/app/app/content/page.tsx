@@ -4,6 +4,7 @@ import { ChannelBadge, Empty, PageHeader, Status } from "@/components/ui";
 import { deletePost, draftCaption, markPostedAction, publishNow, savePost } from "@/lib/actions/workspace";
 import { requireWorkspace } from "@/lib/auth";
 import { ADAPTERS, type ChannelKind } from "@/lib/channels";
+import { latestLinkedInStats } from "@/lib/channels/linkedin-sync";
 import { formatMoney } from "@/lib/money";
 import { can } from "@/lib/permissions";
 import { addDays, localDay } from "@/lib/time";
@@ -21,7 +22,10 @@ function dayLabel(day: string, today: string) {
   return new Intl.DateTimeFormat("en-NG", { weekday: "long", day: "numeric", month: "long", timeZone: "UTC" }).format(new Date(`${day}T12:00:00Z`));
 }
 
-function PostCard({ post, channels, tz, canPublish }: { post: Post; channels: Map<string, Channel>; tz: string; canPublish: boolean }) {
+type PostStats = Awaited<ReturnType<typeof latestLinkedInStats>>["posts"];
+const fmt = (v: number) => new Intl.NumberFormat("en-NG").format(v);
+
+function PostCard({ post, channels, tz, canPublish, stats }: { post: Post; channels: Map<string, Channel>; tz: string; canPublish: boolean; stats?: PostStats }) {
   const time = post.scheduledAt ? new Intl.DateTimeFormat("en-NG", { timeZone: tz, hour: "numeric", minute: "2-digit" }).format(post.scheduledAt) : null;
   const done = ["published", "reminder_sent", "publishing"].includes(post.status);
   return (
@@ -52,6 +56,7 @@ function PostCard({ post, channels, tz, canPublish }: { post: Post; channels: Ma
         <ul className="mt-2 space-y-1 text-xs">
           {Object.entries(post.results).map(([id, r]) => {
             const ch = channels.get(id);
+            const st = r.externalId ? stats?.get(`${id}:${r.externalId}`) : undefined;
             return (
               <li key={id} className={r.ok ? "text-ok" : "text-bad"}>
                 {ch?.name ?? "Removed channel"}: {r.ok ? (r.externalId === "reminder" ? "reminder sent to you" : "posted") : `failed: ${r.error ?? "unknown error"}`}
@@ -60,6 +65,12 @@ function PostCard({ post, channels, tz, canPublish }: { post: Post; channels: Ma
                     {" "}
                     · <a href={r.url} className="underline" target="_blank" rel="noreferrer">view</a>
                   </>
+                ) : null}
+                {st ? (
+                  <span className="text-ink-2" data-testid="post-stats">
+                    {" "}
+                    · {fmt(st.impressions)} impressions · {fmt(st.clicks)} clicks · {fmt(st.likes)} likes · {fmt(st.comments)} comments
+                  </span>
                 ) : null}
               </li>
             );
@@ -120,6 +131,7 @@ export default async function ContentPage({ searchParams }: { searchParams: Prom
     db.select({ id: schema.products.id, name: schema.products.name, price: schema.products.price }).from(schema.products).where(and(eq(schema.products.businessId, biz.id), eq(schema.products.active, true))).orderBy(asc(schema.products.name)).limit(500),
   ]);
   const byId = new Map(channels.map((c) => [c.id, c]));
+  const stats = channels.some((c) => c.kind === "linkedin") ? (await latestLinkedInStats(biz.id)).posts : undefined;
   const publishable = channels.filter((c) => ADAPTERS[c.kind as ChannelKind]?.capabilities.publish && c.status !== "paused");
   const canPublish = can(ws.role, "content.publish");
 
@@ -144,7 +156,7 @@ export default async function ContentPage({ searchParams }: { searchParams: Prom
           {drafts.length ? (
             <div>
               <h3 className="mb-2 font-bold">Drafts</h3>
-              <ul className="space-y-3">{drafts.map((p) => <PostCard key={p.id} post={p} channels={byId} tz={tz} canPublish={canPublish} />)}</ul>
+              <ul className="space-y-3">{drafts.map((p) => <PostCard key={p.id} post={p} channels={byId} tz={tz} canPublish={canPublish} stats={stats} />)}</ul>
             </div>
           ) : null}
           <div data-testid="schedule">
@@ -157,7 +169,7 @@ export default async function ContentPage({ searchParams }: { searchParams: Prom
                   return (
                     <li key={d}>
                       <p className="mb-2 text-xs font-semibold tracking-wide text-ink-3 uppercase">{dayLabel(d, today)}</p>
-                      <ul className="space-y-3">{list.map((p) => <PostCard key={p.id} post={p} channels={byId} tz={tz} canPublish={canPublish} />)}</ul>
+                      <ul className="space-y-3">{list.map((p) => <PostCard key={p.id} post={p} channels={byId} tz={tz} canPublish={canPublish} stats={stats} />)}</ul>
                     </li>
                   );
                 })}
@@ -169,7 +181,7 @@ export default async function ContentPage({ searchParams }: { searchParams: Prom
           {recent.length ? (
             <div>
               <h3 className="mb-2 font-bold">Last two weeks</h3>
-              <ul className="space-y-3">{recent.reverse().map((p) => <PostCard key={p.id} post={p} channels={byId} tz={tz} canPublish={canPublish} />)}</ul>
+              <ul className="space-y-3">{recent.reverse().map((p) => <PostCard key={p.id} post={p} channels={byId} tz={tz} canPublish={canPublish} stats={stats} />)}</ul>
             </div>
           ) : null}
         </section>

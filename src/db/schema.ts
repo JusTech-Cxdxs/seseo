@@ -747,3 +747,57 @@ export const usage = pgTable(
   },
   (t) => [primaryKey({ columns: [t.businessId, t.month] })],
 );
+
+// ---------------- linkedin (feat/linkedin)
+
+/**
+ * "Continue with LinkedIn" when the member administers several Pages: the tokens and the Page list wait
+ * here (sealed, 15 minutes) while the owner ticks which Pages to connect.
+ */
+export const linkedinPending = pgTable("linkedin_pending", {
+  id: id(),
+  businessId: biz(),
+  userId: text("user_id").notNull(),
+  /** Sealed JSON: the member's tokens. */
+  secrets: text("secrets").notNull(),
+  orgs: jsonb("orgs").$type<Array<{ id: string; name: string; vanityName?: string; logo?: string }>>().notNull().default([]),
+  expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+  createdAt: created(),
+});
+
+/**
+ * Where each LinkedIn sync left off, per channel: `comments:<post urn>` (newest comment time seen),
+ * `leads:<owner urn>` (newest lead submitted), and `run:<comments|leads|stats>` (last run, for scheduling).
+ */
+export const linkedinCursors = pgTable(
+  "linkedin_cursors",
+  {
+    channelId: text("channel_id").notNull().references(() => channels.id, { onDelete: "cascade" }),
+    key: text("key").notNull(),
+    cursor: text("cursor").notNull().default(""),
+    updatedAt: updated(),
+  },
+  (t) => [primaryKey({ columns: [t.channelId, t.key] })],
+);
+
+/** Daily LinkedIn Page analytics: post_urn '' is the Page itself (followers and all-post totals). */
+export const linkedinStats = pgTable(
+  "linkedin_stats",
+  {
+    businessId: biz(),
+    channelId: text("channel_id").notNull().references(() => channels.id, { onDelete: "cascade" }),
+    day: date("day").notNull(),
+    postUrn: text("post_urn").notNull().default(""),
+    followers: integer("followers"),
+    impressions: integer("impressions").notNull().default(0),
+    uniqueImpressions: integer("unique_impressions").notNull().default(0),
+    clicks: integer("clicks").notNull().default(0),
+    likes: integer("likes").notNull().default(0),
+    comments: integer("comments").notNull().default(0),
+    shares: integer("shares").notNull().default(0),
+    /** LinkedIn's engagement rate (0..1). */
+    engagement: text("engagement").notNull().default("0"),
+    createdAt: created(),
+  },
+  (t) => [primaryKey({ columns: [t.channelId, t.day, t.postUrn] }), index("linkedin_stats_business_idx").on(t.businessId, t.day)],
+);

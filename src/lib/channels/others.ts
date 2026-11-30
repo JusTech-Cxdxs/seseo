@@ -8,44 +8,6 @@ type Obj = Record<string, unknown>;
 const o = (v: unknown): Obj => (v && typeof v === "object" ? (v as Obj) : {});
 const s = (v: unknown) => (typeof v === "string" ? v : typeof v === "number" ? String(v) : "");
 
-// ------------------------------------------------------------------ LinkedIn
-
-/**
- * LinkedIn: company Page posts through the Posts API (Community Management API access). LinkedIn does not
- * open member messaging to third parties, so LinkedIn leads come in through the website chat, email or the
- * lead-form webhook (/api/v1/events) rather than DMs.
- */
-export const linkedin: ChannelAdapter = {
-  kind: "linkedin",
-  label: "LinkedIn",
-  windowHours: null,
-  capabilities: { dm: false, comments: true, publish: true, templates: false, buttons: false },
-  async send() {
-    throw new ChannelError("LinkedIn does not allow third-party apps to send direct messages. Reply on LinkedIn, or move the chat to WhatsApp or email.", false, "unsupported");
-  },
-  async replyToComment(ctx, commentId, text) {
-    const r = await platformFetch<{ id?: string }>(`https://api.linkedin.com/rest/socialActions/${encodeURIComponent(String(ctx.config.lastPostUrn ?? ""))}/comments`, {
-      body: { actor: `urn:li:organization:${ctx.externalId}`, message: { text }, parentComment: commentId },
-      headers: { authorization: `Bearer ${ctx.secrets.accessToken ?? ""}`, "LinkedIn-Version": String(ctx.config.apiVersion ?? "202511"), "X-Restli-Protocol-Version": "2.0.0" },
-    });
-    return { externalId: r.id ?? "" };
-  },
-  async publish(ctx, post) {
-    const r = await platformFetch<{ id?: string }>("https://api.linkedin.com/rest/posts", {
-      body: {
-        author: `urn:li:organization:${ctx.externalId}`,
-        commentary: post.caption.slice(0, 3000),
-        visibility: "PUBLIC",
-        distribution: { feedDistribution: "MAIN_FEED", targetEntities: [], thirdPartyDistributionChannels: [] },
-        lifecycleState: "PUBLISHED",
-        isReshareDisabledByAuthor: false,
-      },
-      headers: { authorization: `Bearer ${ctx.secrets.accessToken ?? ""}`, "LinkedIn-Version": String(ctx.config.apiVersion ?? "202511"), "X-Restli-Protocol-Version": "2.0.0" },
-    });
-    return { externalId: r.id ?? "" };
-  },
-};
-
 // ------------------------------------------------------------------ Email
 
 /** Email in through any provider's inbound webhook (Postmark, Mailgun, SendGrid, Resend), out over SMTP. */
