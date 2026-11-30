@@ -153,3 +153,64 @@ h3,
 @media (prefers-reduced-motion: reduce) {
   .seso-eye, .seso-float { animation: none; }
 }
+
+/* ---------------- analytics (feat/analytics): chart tokens. Categorical order validated for colour-blind
+   separation on --panel in both modes (dataviz validator); dark steps are their own, not a flip. */
+:root {
+  --viz-1: #257de0;
+  --viz-2: #f47230;
+  --viz-3: #00b894;
+  --viz-4: #f2a600;
+  --viz-5: #ee7fac;
+  --viz-6: #008a17;
+  --viz-seq-1: #1757ac;
+  --viz-seq-2: #2370cd;
+  --viz-seq-3: #519ced;
+  --viz-seq-4: #84b9f3;
+  --viz-prev: #6b7790;
+  --viz-grid: #e7ebf2;
+  --viz-axis: #c2c8d4;
+  --viz-track: #f1f4fa;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --viz-1: #338ced;
+    --viz-2: #e76624;
+    --viz-3: #00a888;
+    --viz-4: #d28e05;
+    --viz-5: #e24d8b;
+    --viz-6: #0aac23;
+    --viz-seq-1: #1b64be;
+    --viz-seq-2: #257de0;
+    --viz-seq-3: #519ced;
+    --viz-seq-4: #84b9f3;
+    --viz-prev: #8592aa;
+    --viz-grid: #1f2a3d;
+    --viz-axis: #3a4659;
+    --viz-track: #131c2c;
+  }
+}
+:root[data-theme="dark"] {
+  --viz-1: #338ced;
+  --viz-2: #e76624;
+  --viz-3: #00a888;
+  --viz-4: #d28e05;
+  --viz-5: #e24d8b;
+  --viz-6: #0aac23;
+  --viz-seq-1: #1b64be;
+  --viz-seq-2: #257de0;
+  --viz-seq-3: #519ced;
+  --viz-seq-4: #84b9f3;
+  --viz-prev: #8592aa;
+  --viz-grid: #1f2a3d;
+  --viz-axis: #3a4659;
+  --viz-track: #131c2c;
+}
+/* Columns: at most 24px wide, centred in their day. */
+.viz-col { x: calc(50% - min(12px, 35%)); width: min(24px, 70%); }
+.viz-hit:hover .viz-col { opacity: 0.8; }
+.viz-cross { opacity: 0; }
+.viz-hit:hover .viz-cross { opacity: 1; }
+@media (forced-colors: active) {
+  .viz rect, .viz polyline { forced-color-adjust: none; }
+}

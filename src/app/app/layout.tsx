@@ -24,6 +24,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   const items: NavItem[] = [
     { href: "/app", label: "Inbox", icon: "💬", badge: counts?.human || undefined },
     ...(can(r, "brief.read") ? [{ href: "/app/brief", label: "Money brief", icon: "☀️" }] : []),
+    ...(can(r, "brief.read") ? [{ href: "/app/performance", label: "Performance", icon: "📊" }] : []),
     { href: "/app/customers", label: "Customers", icon: "👥" },
     { href: "/app/sales", label: "Orders & payments", icon: "💳", badge: reviews?.n || undefined },
     { href: "/app/bookings", label: "Bookings", icon: "📅" },

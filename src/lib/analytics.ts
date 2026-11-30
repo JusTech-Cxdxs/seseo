@@ -155,7 +155,9 @@ export const PROVIDER_LABEL: Record<string, string> = { paystack: "Paystack", fl
 export const LANGUAGE_LABEL: Record<string, string> = { en: "English", pcm: "Pidgin", yo: "Yoruba", ha: "Hausa", ig: "Igbo", fr: "French" };
 
 const plural = (v: number, one: string, many = `${one}s`) => `${v.toLocaleString("en-NG")} ${v === 1 ? one : many}`;
-const pctText = (v: number) => `${Math.round(v)}%`;
+const pctText = (v: number) => (v > 0 && v < 1 ? `${round1(v)}%` : `${Math.round(v)}%`);
+/** "29 Nov" for a local date. */
+export const dayText = (d: string) => new Date(`${d}T12:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" });
 
 /** "+12%" / "-5%" / null when there is nothing to compare with. */
 export function change(cur: number, prev: number) {
@@ -251,7 +253,7 @@ export async function moneySection(s: Scope, p: Period, compare = true) {
     ? `You collected ${money(cur.collected)} from ${plural(cur.payments, "payment")}${prev ? `, ${changeWords(cur.collected, prev.collected)}` : ""}.`
     : "No money came in during this period.";
   const best = [...days].sort((a, b) => b.collected - a.collected)[0];
-  if (best?.collected) insights.daily = `Your best day was ${best.day} with ${money(best.collected)}.`;
+  if (best?.collected) insights.daily = `Your best day was ${dayText(best.day)} with ${money(best.collected)}.`;
   insights.orders = cur.ordersCreated
     ? `${plural(cur.ordersCreated, "order")} created and ${cur.ordersPaid} fully paid${prev ? `; orders created are ${changeWords(cur.ordersCreated, prev.ordersCreated)}` : ""}.`
     : "No new orders in this period.";
