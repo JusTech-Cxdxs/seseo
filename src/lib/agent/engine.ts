@@ -34,6 +34,10 @@ export async function runAgent(conversationId: string, opts: { commentId?: strin
   if (!ctx) return { skipped: "conversation gone" };
   const { conv, business, channel } = ctx;
   if (!business.agentEnabled) return { skipped: "agent switched off for this business" };
+  // Platform billing: paused while the account is read-only; above the monthly reply limit every reply waits for approval.
+  const { agentGate } = await import("@/lib/billing/core");
+  const gate = await agentGate(business.id);
+  if (gate.paused) return { skipped: gate.reason };
   if (conv.mode === "human") return { skipped: "a person is handling this chat" };
 
   // The customer messages since our last reply (drafts nobody approved don't count as replies).
@@ -152,7 +156,8 @@ export async function runAgent(conversationId: string, opts: { commentId?: strin
     if (t.name === "send_payment_link" && d.link) created.payments.push(d.link);
   });
   const meta = { model, tools: draft.tools, latencyMs: Date.now() - started, lang, notes, created };
-  const approval = needsApproval(ctx.playbook, draft.tools.filter((t) => t.ok).map((t) => t.name));
+  const approval = gate.forceApproval || needsApproval(ctx.playbook, draft.tools.filter((t) => t.ok).map((t) => t.name));
+  if (gate.forceApproval) notes.push(gate.reason);
   if (conv.kind === "comment" && opts.commentId) {
     await replyToComment(conversationId, channel.kind, opts.commentId, check.text, ctx.playbook.commentStyle, meta, approval);
   } else if (!draft.handedOff || check.text) {

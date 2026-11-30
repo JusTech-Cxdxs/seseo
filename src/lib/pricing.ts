@@ -23,3 +23,36 @@ export const PLANS = [
     features: ["Up to 50 businesses and branches", "30-day guided pilot: we train the agent with your team", "Connects to EJO, SAP or your ERP", "Dedicated WhatsApp templates and approvals", "Pay outright or in instalments", "Priority support"],
   },
 ] as const;
+
+export type PlanKey = "trial" | "starter" | "growth" | "enterprise";
+export const PAID_PLANS = ["starter", "growth", "enterprise"] as const;
+
+/** Every channel kind Seseo supports. */
+export const ALL_CHANNELS = ["whatsapp", "instagram", "messenger", "tiktok", "linkedin", "email", "webchat", "telegram", "sms"] as const;
+
+/**
+ * What each plan includes. Agent replies are counted per account per calendar month (UTC) in the usage
+ * table. Above the reply limit the agent keeps working but every reply waits for a person (soft cap).
+ * The trial lets people test every channel; Starter is the four core ones.
+ */
+export const LIMITS: Record<PlanKey, { businesses: number; replies: number; channels: readonly string[] }> = {
+  trial: { businesses: 3, replies: 1_000, channels: ALL_CHANNELS },
+  starter: { businesses: 1, replies: 1_500, channels: ["whatsapp", "instagram", "messenger", "webchat"] },
+  growth: { businesses: 10, replies: 10_000, channels: ALL_CHANNELS },
+  enterprise: { businesses: 50, replies: 50_000, channels: ALL_CHANNELS },
+};
+
+export function limitsFor(plan: string) {
+  return LIMITS[(plan in LIMITS ? plan : "trial") as PlanKey];
+}
+
+export function planInfo(key: string) {
+  return PLANS.find((p) => p.key === key);
+}
+
+/** List price of a plan in kobo before VAT: monthly for Starter/Growth, the licence for Enterprise. */
+export function listPrice(key: string) {
+  const p = planInfo(key);
+  if (!p) return 0;
+  return "monthly" in p ? p.monthly : p.oneOff;
+}

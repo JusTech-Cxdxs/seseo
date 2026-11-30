@@ -132,6 +132,12 @@ export async function runJob(job: ClaimedJob) {
       await transcribeMessage(String(p.messageId));
       return;
     }
+    case "billing.sweep": {
+      // Platform billing: renewals, saved-card charges, instalment reminders, grace and read-only, usage notices.
+      const { billingSweep } = await import("@/lib/billing/core");
+      await billingSweep();
+      return;
+    }
     default:
       throw new Error(`No handler for ${job.kind}`);
   }
@@ -173,4 +179,8 @@ export async function sweep() {
   for (const b of await businessesToSync()) await enqueue("ads.sync", { businessId: b }, { businessId: b, dedupeKey: `ads.sync:${b}` });
   const { staleBuyerAudiences } = await import("@/lib/meta-ads/audiences");
   for (const a of await staleBuyerAudiences()) await enqueue("ads.audience", { audienceId: a.id }, { businessId: a.businessId, dedupeKey: `ads.audience:${a.id}` });
+
+  // Platform billing every 5 minutes (one job per slot, whichever worker sweeps first).
+  const now = new Date();
+  if (now.getUTCMinutes() % 5 === 0) await enqueue("billing.sweep", {}, { dedupeKey: `billing:${now.toISOString().slice(0, 16)}` });
 }

@@ -34,8 +34,9 @@ export async function createAccount(input: { name: string; email: string; passwo
   return db.transaction(async () => {
     let partnerId: string | null = null;
     if (input.partnerSlug) {
-      const [p] = await db.select({ id: schema.partners.id }).from(schema.partners).where(eq(schema.partners.slug, input.partnerSlug));
-      partnerId = p?.id ?? null;
+      // Only an active partner earns from a sign-up; slugs are matched case-insensitively.
+      const [p] = await db.select({ id: schema.partners.id, status: schema.partners.status }).from(schema.partners).where(eq(schema.partners.slug, input.partnerSlug.trim().toLowerCase()));
+      partnerId = p?.status === "active" ? p.id : null;
     }
     const [account] = await db.insert(schema.accounts).values({ name: input.businessName, partnerId, trialEndsAt: new Date(Date.now() + 30 * 86400_000) }).returning();
     const [user] = await db.insert(schema.users).values({ email: input.email.toLowerCase(), name: input.name, phone: input.phone ?? null, passwordHash: input.passwordHash }).returning();

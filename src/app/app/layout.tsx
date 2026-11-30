@@ -38,7 +38,11 @@ export default async function AppLayout({ children }: { children: React.ReactNod
     ...(can(r, "integrations.manage") ? [{ href: "/app/integrations", label: "Integrations & API", icon: "🧩" }] : []),
     ...(can(r, "team.manage") ? [{ href: "/app/team", label: "Team", icon: "🧑‍💼" }] : []),
     ...(can(r, "business.manage") ? [{ href: "/app/settings", label: "Settings", icon: "⚙️" }] : []),
+    ...(can(r, "billing.manage") ? [{ href: "/app/billing", label: "Billing", icon: "🧾" }] : []),
   ];
+  // Platform billing: trial, pilot, overdue, read-only and reply-limit banners for everyone in the account.
+  const { access, banner } = await import("@/lib/billing/core");
+  const note = banner(await access(ws.account.id));
   const switcher = (
     <form action={switchBusiness} className="flex gap-2">
       <label htmlFor="biz" className="sr-only">Business</label>
@@ -64,7 +68,15 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   return (
     <div className="lg:flex">
       <Sidebar items={items} switcher={switcher} footer={footer} />
-      <main className="min-w-0 flex-1 px-4 py-6 sm:px-8">{children}</main>
+      <main className="min-w-0 flex-1 px-4 py-6 sm:px-8">
+        {note ? (
+          <div role="status" data-testid="billing-banner" className={`mb-4 flex flex-wrap items-center justify-between gap-2 rounded-xl px-4 py-2.5 text-sm print:hidden ${note.tone === "bad" ? "bg-bad-soft text-bad" : note.tone === "warn" ? "bg-warn-soft text-warn" : "bg-brand-soft text-brand"}`}>
+            <span>{note.text}</span>
+            {can(r, "billing.manage") ? <a href="/app/billing" className="font-semibold underline">Billing</a> : null}
+          </div>
+        ) : null}
+        {children}
+      </main>
     </div>
   );
 }
