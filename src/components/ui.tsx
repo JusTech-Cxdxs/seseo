@@ -81,6 +81,10 @@ const STATUS_TONE: Record<string, string> = {
   active: "bg-ok-soft text-ok",
   awaiting_approval: "bg-warn-soft text-warn",
   reminder_sent: "bg-ai-soft text-ai",
+  paused: "bg-warn-soft text-warn",
+  error: "bg-bad-soft text-bad",
+  ended: "bg-panel-2 text-ink-3",
+  ready: "bg-ok-soft text-ok",
 };
 
 export function Status({ s }: { s: string }) {

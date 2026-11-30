@@ -88,6 +88,8 @@ export const businesses = pgTable(
     waBudgetMicros: bigint("wa_budget_micros", { mode: "number" }),
     /** The month ("2026-11") the 80% budget alert was last sent, so it goes once. */
     waBudgetAlerted: text("wa_budget_alerted"),
+    /** Most this business may spend on ads in a calendar month, minor units (null = no cap). Checked before every launch and budget increase. */
+    adSpendCap: money("ad_spend_cap"),
     /** The business's own payment keys (Paystack/Flutterwave secret keys), sealed. Money goes straight to the business. */
     secrets: text("secrets").notNull().default(""),
     createdAt: created(),
@@ -543,7 +545,7 @@ export const adCampaigns = pgTable("ad_campaigns", {
   id: id(),
   businessId: biz(),
   name: text("name").notNull(),
-  /** messages (click-to-WhatsApp/DM) | retarget | lookalike | traffic */
+  /** messages (click-to-chat) | sales (purchases from chats) | traffic (website visits). Legacy: retarget = messages to a group. */
   objective: text("objective").notNull().default("messages"),
   platform: text("platform").notNull().default("meta"),
   segmentId: text("segment_id"),
@@ -557,6 +559,13 @@ export const adCampaigns = pgTable("ad_campaigns", {
   externalIds: jsonb("external_ids").notNull().default({}),
   /** Synced from the platform plus what Seseo saw: {spend, impressions, clicks, conversations, orders, revenue} */
   stats: jsonb("stats").notNull().default({}),
+  /** Destination, schedule, targeting and audience choices. See AdConfig in lib/ads.ts. */
+  config: jsonb("config").notNull().default({}),
+  /** The highest daily budget a person with ads.approve has agreed to. Raising above it needs approval again. */
+  approvedBudget: money("approved_budget"),
+  /** Plain-language reason the last Meta call failed, shown on the campaign. */
+  lastError: text("last_error"),
+  syncedAt: timestamp("synced_at", { withTimezone: true }),
   createdAt: created(),
 });
 
@@ -854,4 +863,88 @@ export const broadcastRecipients = pgTable(
     index("broadcast_recipients_batch_idx").on(t.broadcastId, t.batch, t.status),
     index("broadcast_recipients_contact_idx").on(t.contactId, t.sentAt),
   ],
+);
+
+// ---------------- ads (feat/ads)
+
+/**
+ * One ad per creative variant. Several variants in one campaign share its ad set: an A/B test where Meta
+ * spends more on the one that starts more chats.
+ */
+export const adVariants = pgTable(
+  "ad_variants",
+  {
+    id: id(),
+    businessId: biz(),
+    campaignId: text("campaign_id").notNull().references(() => adCampaigns.id, { onDelete: "cascade" }),
+    label: text("label").notNull().default("A"),
+    headline: text("headline").notNull(),
+    primaryText: text("primary_text").notNull(),
+    description: text("description").notNull().default(""),
+    cta: text("cta").notNull().default("WHATSAPP_MESSAGE"),
+    language: text("language").notNull().default("en"), // en | pcm
+    mediaUrl: text("media_url"),
+    mediaType: text("media_type").notNull().default("image"), // image | video
+    /** ai | human (edited by a person) */
+    origin: text("origin").notNull().default("ai"),
+    externalCreativeId: text("external_creative_id"),
+    externalAdId: text("external_ad_id"),
+    /** draft | paused | active | ended | error */
+    status: text("status").notNull().default("draft"),
+    createdAt: created(),
+  },
+  (t) => [index("ad_variants_campaign_idx").on(t.campaignId), index("ad_variants_ad_idx").on(t.businessId, t.externalAdId)],
+);
+
+/**
+ * Audiences kept on the business's Meta ad account: one per customer group, the "buyers" audience
+ * (refreshed weekly) and lookalikes of it. Only customers who agreed to marketing are ever uploaded, hashed.
+ */
+export const adAudiences = pgTable(
+  "ad_audiences",
+  {
+    id: id(),
+    businessId: biz(),
+    /** segment | buyers | lookalike */
+    kind: text("kind").notNull(),
+    /** segment id, "buyers", or "lookalike:<percent>" so there is one of each per business. */
+    sourceKey: text("source_key").notNull(),
+    segmentId: text("segment_id"),
+    name: text("name").notNull(),
+    externalId: text("external_id"),
+    /** Lookalike size, 1..5 (% of Nigeria's Meta users). */
+    ratio: integer("ratio"),
+    /** People sent in the last upload (after the consent filter). */
+    uploaded: integer("uploaded").notNull().default(0),
+    /** ready | syncing | error */
+    status: text("status").notNull().default("ready"),
+    lastError: text("last_error"),
+    syncedAt: timestamp("synced_at", { withTimezone: true }),
+    createdAt: created(),
+  },
+  (t) => [uniqueIndex("ad_audiences_source_uq").on(t.businessId, t.sourceKey)],
+);
+
+/** Daily results per ad from Meta's Insights API (restated days are overwritten). Money in minor units. */
+export const adInsights = pgTable(
+  "ad_insights",
+  {
+    businessId: biz(),
+    campaignId: text("campaign_id").notNull().references(() => adCampaigns.id, { onDelete: "cascade" }),
+    /** Meta ad id ("" when only campaign-level figures were available). */
+    adId: text("ad_id").notNull().default(""),
+    day: date("day").notNull(),
+    spend: money("spend").notNull().default(0),
+    impressions: integer("impressions").notNull().default(0),
+    reach: integer("reach").notNull().default(0),
+    clicks: integer("clicks").notNull().default(0),
+    /** Click-through rate in basis points (1.25% = 125). */
+    ctrBp: integer("ctr_bp").notNull().default(0),
+    /** Cost per 1,000 impressions, minor units. */
+    cpm: money("cpm").notNull().default(0),
+    conversations: integer("conversations").notNull().default(0),
+    currency: text("currency").notNull().default("NGN"),
+    updatedAt: updated(),
+  },
+  (t) => [primaryKey({ columns: [t.campaignId, t.adId, t.day] }), index("ad_insights_business_day_idx").on(t.businessId, t.day)],
 );

@@ -78,7 +78,8 @@ export async function createOrder(input: {
 
   const [conv] = input.conversationId ? await db.select().from(schema.conversations).where(eq(schema.conversations.id, input.conversationId)) : [];
   const [contact] = await db.select().from(schema.contacts).where(eq(schema.contacts.id, input.contactId));
-  const attribution = { ...(conv?.referral ? { referral: conv.referral } : {}), ...((contact?.source as object) ?? {}) };
+  // The chat's own ad referral (last touch) wins over the contact's first-touch source.
+  const attribution = { ...((contact?.source as object) ?? {}), ...(conv?.referral ? { referral: conv.referral } : {}) };
 
   const [order] = await db
     .insert(schema.orders)
@@ -232,8 +233,9 @@ export async function markPaid(reference: string, opts: { confirmedBy: string; p
         });
       }
     }
-    const ref = (order.attribution as { referral?: { ctwaClid?: string } }).referral;
-    if (ref?.ctwaClid) await enqueue("conversion.send", { orderId: order.id, paymentId: payment.id }, { businessId: order.businessId });
+    // Every paid order that started from an ad is reported to Meta (once; lib/ads.ts sendConversion).
+    const { fromAd } = await import("@/lib/ads");
+    if (fromAd(order.attribution)) await enqueue("conversion.send", { orderId: order.id, paymentId: payment.id }, { businessId: order.businessId, dedupeKey: `capi:${order.id}` });
   }
   return { already: false, order };
 }

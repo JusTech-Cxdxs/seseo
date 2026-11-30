@@ -5,6 +5,7 @@ import { monthlyCosts, toNaira, usd } from "@/lib/whatsapp-costs";
 import { ActionForm, Submit } from "@/components/forms";
 import { PageHeader } from "@/components/ui";
 import { addBusiness, logoutEverywhere } from "@/lib/actions/auth";
+import { saveAdSpendCap } from "@/lib/actions/ads";
 import { saveBrief, saveBusiness, saveKeys, saveWhatsAppBudget } from "@/lib/actions/workspace";
 import { INDUSTRY_PACKS } from "@/lib/agent/playbook";
 import { requireWorkspace } from "@/lib/auth";
@@ -25,6 +26,8 @@ const KEYS: Array<{ name: string; label: string; secret: boolean; placeholder: s
   { name: "metaAdsToken", label: "Meta ads access token", secret: true, placeholder: "System user token with ads_management" },
   { name: "metaAdAccountId", label: "Meta ad account ID", secret: false, placeholder: "act_1234567890" },
   { name: "metaDatasetId", label: "Meta dataset ID (Conversions API)", secret: false, placeholder: "1234567890" },
+  { name: "metaPageId", label: "Facebook Page ID for ads", secret: false, placeholder: "Your connected Page is used if empty", help: "The Page the ads run from." },
+  { name: "whatsappNumber", label: "WhatsApp number ads open", secret: false, placeholder: "+234 803 123 4567", help: "Must be linked to the Page." },
 ];
 
 export default async function SettingsPage() {
@@ -152,6 +155,21 @@ export default async function SettingsPage() {
             <p className="mt-1 text-xs text-ink-3">Paste into Flutterwave → Settings → Webhooks, with the same secret hash as above.</p>
           </div>
         </div>
+      </section>
+
+      <section className="card p-5" aria-labelledby="adcap-h">
+        <h2 id="adcap-h" className="text-lg font-bold">Ad spend cap</h2>
+        <p className="mt-1 text-sm text-ink-2">
+          The most your ads may spend in a calendar month. Seseo refuses any launch or budget increase that would go over it, and pauses running ads when it is reached. Leave empty for no cap.
+        </p>
+        <ActionForm action={saveAdSpendCap} className="mt-4 flex flex-wrap items-end gap-3">
+          <div>
+            <label className="label" htmlFor="ad-cap">Monthly cap (₦)</label>
+            <input id="ad-cap" name="cap" inputMode="decimal" className="input" placeholder="300000" defaultValue={biz.adSpendCap ? String(biz.adSpendCap / 100) : ""} />
+          </div>
+          <Submit className="btn-ghost">Save cap</Submit>
+        </ActionForm>
+        {biz.adSpendCap ? <p className="mt-2 text-xs text-ink-3">Now: {formatMoney(biz.adSpendCap, biz.currency)} a month.</p> : null}
       </section>
 
       <section className="card p-5" aria-labelledby="use-h">
