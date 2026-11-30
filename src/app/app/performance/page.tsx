@@ -33,6 +33,20 @@ export default async function PerformancePage({ searchParams }: { searchParams: 
   const who = all ? `your ${scope.businessIds.length} businesses (${Object.values(scope.names).join(", ")})` : ws.business.name;
   const { money, funnel, agent, customers, channels, products, bookings, content } = d;
   const prev = compare ? money.prev : null;
+  // Over five weeks, daily bars get too thin to read: group them into weeks starting on the period's first day.
+  const weekly = period.days > 35;
+  const bucket = <T extends { day: string }>(rows: T[], keys: Array<keyof T>) => {
+    if (!weekly) return rows.map((r) => ({ label: shortDay(r.day), v: keys.map((k) => Number(r[k])) }));
+    const out: Array<{ label: string; v: number[] }> = [];
+    rows.forEach((r, i) => {
+      if (i % 7 === 0) out.push({ label: `w/c ${shortDay(r.day)}`, v: keys.map(() => 0) });
+      keys.forEach((k, j) => (out.at(-1)!.v[j] += Number(r[k])));
+    });
+    return out;
+  };
+  const moneyRows = bucket(money.days, ["collected", "ordersCreated", "ordersPaid"]);
+  const prevRows = money.prevDays ? bucket(money.prevDays, ["collected"]) : null;
+  const per = weekly ? "week" : "day";
 
   return (
     <div className="mx-auto max-w-6xl">
@@ -59,26 +73,26 @@ export default async function PerformancePage({ searchParams }: { searchParams: 
             <Kpi label="Refunds" value={m(money.cur.refunds)} cur={money.cur.refunds} prev={prev?.refunds} upIsGood={false} insight={money.insights.refunds} />
           </div>
           <div className="mt-3 grid gap-3 lg:grid-cols-2">
-            <Panel title="Money collected per day" insight={money.insights.daily ?? money.insights.collected} table={money.tables[0]} currency={cur}>
+            <Panel title={`Money collected per ${per}`} insight={money.insights.daily ?? money.insights.collected} table={money.tables[0]} currency={cur}>
               <ColumnChart
                 id="chart-collected"
-                title="Money collected per day"
-                desc={`Daily payments received from ${period.from} to ${period.to}${compare ? ", with the previous period as a line" : ""}. Total ${mFull(money.cur.collected)}.`}
-                data={money.days.map((x) => ({ label: shortDay(x.day), value: x.collected }))}
-                prev={compare ? money.prevDays?.map((x) => x.collected) : null}
+                title={`Money collected per ${per}`}
+                desc={`${weekly ? "Weekly" : "Daily"} payments received from ${period.from} to ${period.to}${compare ? ", with the previous period as a line" : ""}. Total ${mFull(money.cur.collected)}.`}
+                data={moneyRows.map((x) => ({ label: x.label, value: x.v[0] }))}
+                prev={compare ? prevRows?.map((x) => x.v[0]) : null}
                 fmt={mFull}
                 axisFmt={m}
               />
             </Panel>
-            <Panel title="Orders created vs paid" insight={money.insights.orders} currency={cur}>
+            <Panel title={`Orders created vs paid per ${per}`} insight={money.insights.orders} currency={cur}>
               <LineChart
                 id="chart-orders"
-                title="Orders created and orders fully paid per day"
+                title={`Orders created and orders fully paid per ${per}`}
                 desc={`${money.cur.ordersCreated} orders created and ${money.cur.ordersPaid} fully paid in the period.`}
-                labels={money.days.map((x) => shortDay(x.day))}
+                labels={moneyRows.map((x) => x.label)}
                 series={[
-                  { name: "Created", values: money.days.map((x) => x.ordersCreated) },
-                  { name: "Paid", values: money.days.map((x) => x.ordersPaid) },
+                  { name: "Created", values: moneyRows.map((x) => x.v[1]) },
+                  { name: "Paid", values: moneyRows.map((x) => x.v[2]) },
                 ]}
               />
             </Panel>

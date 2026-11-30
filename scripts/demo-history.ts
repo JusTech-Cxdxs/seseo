@@ -1,5 +1,5 @@
 /**
- * Invented history for the demo businesses, so the Performance dashboard has ~90 days to show: chats on
+ * Invented history for the demo businesses, so the Performance dashboard has ~180 days to show (so a 90-day period has a previous period to compare with): chats on
  * every channel, replies by the agent and by people, drafts, hand-overs, orders, payments (Paystack,
  * Flutterwave, transfer), instalments, refunds, bookings, follow-ups, WhatsApp charges, posts and ads.
  * Every name and number is made up. Demo only: it touches nothing but the demo owner's businesses, and
@@ -9,7 +9,7 @@
  * SO-H-/PAY-H-/BK-H-, "(demo)" ads) and generates the same history again from a fixed seed, ending
  * yesterday.
  *
- *   npx tsx scripts/demo-history.ts            (DEMO_HISTORY_DAYS=90)
+ *   npx tsx scripts/demo-history.ts            (DEMO_HISTORY_DAYS=180)
  */
 import "./load-env";
 import { randomUUID } from "node:crypto";
@@ -18,7 +18,7 @@ import { db, pool, schema } from "@/db";
 import { addDays, localDay, zonedToUtc } from "@/lib/time";
 
 const EMAIL = process.env.SEED_EMAIL ?? "demo@seseo.app";
-const DAYS = Math.min(365, Math.max(7, Number(process.env.DEMO_HISTORY_DAYS ?? 90)));
+const DAYS = Math.min(365, Math.max(7, Number(process.env.DEMO_HISTORY_DAYS ?? 180)));
 const MARK = { demoHistory: true };
 
 // A small seeded random generator (mulberry32), so every run produces the same history.
@@ -192,7 +192,7 @@ async function generate(b: Biz, prof: Profile) {
         t += int(1, 30) * 60_000;
       }
       if (asked && chance(0.6)) facts.push({ businessId: b.id, contactId, kind: "intent", label: "Interested in", value: asked.id, addedBy: "ai", createdAt: start });
-      if (asked && asked.stock === 0) facts.push({ businessId: b.id, contactId, kind: "intent", label: "Waiting for stock", value: asked.name, addedBy: "ai", createdAt: start });
+      if (asked && asked.stock === 0 && chance(0.25)) facts.push({ businessId: b.id, contactId, kind: "intent", label: "Waiting for stock", value: asked.name, addedBy: "ai", createdAt: start });
 
       if (sale && product) {
         const qty = product.price > 10_000_000_00 ? 1 : int(1, 3);

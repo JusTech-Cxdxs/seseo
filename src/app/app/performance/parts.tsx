@@ -67,7 +67,7 @@ export function Panel({ title, insight, children, table, currency, className = "
 export function cellText(kind: string, v: string | number | null | undefined, currency: string) {
   if (v === null || v === undefined || v === "") return "—";
   switch (kind) {
-    case "money": return formatMoney(Number(v), currency);
+    case "money": return formatMoney(Number(v), currency, { compact: true });
     case "usd": return `US$${(Number(v) / 1_000_000).toFixed(2)}`;
     case "pct": return `${Number(v).toFixed(Number(v) % 1 ? 1 : 0)}%`;
     case "int": return Number(v).toLocaleString("en-NG");

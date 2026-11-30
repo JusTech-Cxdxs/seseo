@@ -441,7 +441,7 @@ export async function agentSection(s: Scope, p: Period, compare = true) {
   } else if (ai?.median !== undefined && ai.median !== null) insights.response = `The agent answers in a median of ${minutesText(ai.median)}; 9 in 10 answers within ${minutesText(ai.p90 ?? 0)}.`;
   else if (hu?.median !== undefined && hu.median !== null) insights.response = `People answer in a median of ${minutesText(hu.median)}.`;
   else insights.response = "No customer messages were answered in this period.";
-  insights.handover = active ? `${pctText(pct(handed, active))} of active chats were handed to a person${reasons[0] ? `; the top reason: “${reasons[0].reason}”` : ""}.` : "No active chats in this period.";
+  insights.handover = active ? `${pctText(round1(pct(handed, active)))} of active chats were handed to a person${reasons[0] ? `; the top reason: “${reasons[0].reason}”` : ""}.` : "No active chats in this period.";
   insights.approval = decided + approval.pending
     ? `People approved ${approval.approved} drafts as written, edited ${approval.edited} and discarded ${approval.discarded}${approval.pending ? `; ${approval.pending} still wait` : ""}.`
     : "No drafts needed approval in this period.";
@@ -545,7 +545,7 @@ export async function customersSection(s: Scope, p: Period, compare = true) {
   insights.stages = people ? `${pctText(pct(stageRows.filter((r) => r.key === "customer" || r.key === "vip").reduce((t, r) => t + r.customers, 0), people))} of your ${plural(people, "contact")} have bought; ${stageRows[0].customers} are still leads.` : "No customers yet.";
   insights.birthdays = bdays.length ? `${plural(bdays.length, "customer")} ${bdays.length === 1 ? "has a birthday" : "have birthdays"} this month; ${bdays.filter((b) => b.consent).length} agreed to hear from you.` : "No birthdays this month.";
   insights.waiting = waitingTotal ? `${plural(waitingTotal, "customer")} ${waitingTotal === 1 ? "is" : "are"} waiting for stock, most for ${waiting[0].product}.` : "Nobody is waiting for stock.";
-  insights.consent = people ? `${pctText(pct(consentRow.yes, people))} of customers agreed to marketing messages${asked < people ? `; ${consentRow.unknown} were never asked` : ""}.` : "No customers yet.";
+  insights.consent = people ? `${pctText(round1(pct(consentRow.yes, people)))} of customers agreed to marketing messages${asked < people ? `; ${consentRow.unknown} were never asked` : ""}.` : "No customers yet.";
 
   const multi = s.businessIds.length > 1;
   const tables: Table[] = [
