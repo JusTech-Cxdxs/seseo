@@ -42,6 +42,8 @@ async function main() {
     .set({
       playbook: {
         ...pb,
+        // The demo shows the agent selling on its own; real new businesses start in approve_sales.
+        replyMode: "auto",
         agentName: "Ada",
         maxDiscountPercent: 2,
         approvalAbove: m(80_000_000),
@@ -130,7 +132,7 @@ async function main() {
 
   // ---------------------------------------------------------------- an invented fashion shop (second business, same owner)
   const shop = await createBusiness({ accountId: account.id, name: "Adire House", industry: "fashion" });
-  await db.update(schema.businesses).set({ playbook: { ...readPlaybook(shop.playbook), agentName: "Tola", payments: { providers: ["transfer"], bank: { bank: "Demo Bank", accountNumber: "0987654321", accountName: "Adire House" }, allowInstalments: false, minDepositPercent: 50 } } }).where(eq(schema.businesses.id, shop.id));
+  await db.update(schema.businesses).set({ playbook: { ...readPlaybook(shop.playbook), replyMode: "auto", agentName: "Tola", payments: { providers: ["transfer"], bank: { bank: "Demo Bank", accountNumber: "0987654321", accountName: "Adire House" }, allowInstalments: false, minDepositPercent: 50 } } }).where(eq(schema.businesses.id, shop.id));
   await db.insert(schema.products).values([
     { businessId: shop.id, name: "Adire two-piece set", category: "Women", price: m(45_000), stock: 20, description: "Hand-dyed adire cotton, sizes 8 to 18.", attributes: { Sizes: "8–18" }, images: [] },
     { businessId: shop.id, name: "Agbada (made to measure)", category: "Men", price: m(120_000), description: "Three-piece agbada, ready in 10 days.", attributes: { Lead: "10 days" }, images: [] },
