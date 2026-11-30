@@ -58,7 +58,7 @@ export async function signup(_: FormState, form: FormData): Promise<FormState> {
   const { user } = await createAccount({ ...r.data, passwordHash: await hashPassword(r.data.password), partnerSlug: r.data.partner || (await cookies()).get("seseo_partner")?.value || null });
   await startSession(user);
   await audit({ actor: user.id, action: "auth.signup" });
-  redirect("/app?welcome=1");
+  redirect("/app/welcome");
 }
 
 export async function logout() {

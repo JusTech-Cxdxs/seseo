@@ -1,4 +1,6 @@
 import { and, asc, desc, eq } from "drizzle-orm";
+import { Mascot } from "@/components/Mascot";
+import { ThinkingSeso } from "@/components/ThinkingSeso";
 import { db, schema } from "@/db";
 import { ActionForm, Submit } from "@/components/forms";
 import { PageHeader, timeAgo } from "@/components/ui";
@@ -191,7 +193,7 @@ export default async function AgentPage() {
 
         <section className="card flex flex-col p-5 lg:sticky lg:top-4 lg:max-h-[calc(100dvh-2rem)]" aria-labelledby="pg-h">
           <div className="flex items-center justify-between gap-2">
-            <h2 id="pg-h" className="text-lg font-bold">Try your agent</h2>
+            <h2 id="pg-h" className="flex items-center gap-2 text-lg font-bold"><Mascot size={32} mood="wave" decorative /> Try your agent</h2>
             {thread.length ? (
               <form action={playgroundReset}>
                 <button className="btn-ghost px-3 py-1 text-xs">Start over</button>
@@ -231,6 +233,7 @@ export default async function AgentPage() {
           <ActionForm action={playgroundSend} className="mt-3 space-y-2" resetOnOk>
             <label htmlFor="pg-text" className="sr-only">Message as a test customer</label>
             <textarea id="pg-text" name="text" rows={2} className="input resize-none" placeholder="Hello, do you have the white one?" data-testid="playground-input" />
+            <ThinkingSeso name={pb.agentName} />
             <Submit className="btn-primary w-full" pending="The agent is thinking…">Send as test customer</Submit>
           </ActionForm>
         </section>

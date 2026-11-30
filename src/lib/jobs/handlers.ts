@@ -56,6 +56,8 @@ export async function runJob(job: ClaimedJob) {
       const { env } = await import("@/lib/env");
       const sent = await notifyOwner(ids[0], `Your money brief for ${parts[0].day}`, text, { link: `${env.appUrl}/app/brief` });
       for (const part of parts) await db.update(schema.briefs).set({ deliveredTo: sent }).where(eq(schema.briefs.id, part.id));
+      const { alertTeam } = await import("@/lib/notify");
+      for (const [i, part] of parts.entries()) await alertTeam(ids[i], "brief", { body: part.narrative.split(/\n+/)[0]?.slice(0, 160), dedupe: `brief:${part.id}` });
       return;
     }
     case "webhook.deliver":
@@ -99,6 +101,12 @@ export async function runJob(job: ClaimedJob) {
     case "contact.enrich":
       await enrichContact(String(p.contactId), String(p.channelId), String(p.handle));
       return;
+    case "push.send": {
+      const { deliverAlert, isPushType } = await import("@/lib/push");
+      if (!isPushType(String(p.type))) return;
+      await deliverAlert({ ...(p as Omit<Parameters<typeof deliverAlert>[0], "businessId" | "type">), businessId: String(p.businessId ?? job.businessId), type: String(p.type) as Parameters<typeof deliverAlert>[0]["type"] });
+      return;
+    }
     case "sweep":
       await sweep();
       return;

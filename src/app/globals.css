@@ -9,10 +9,15 @@
   --ink: #0b1220;
   --ink-2: #435069;
   --ink-3: #6b7790;
-  --brand: #1d4ed8;
-  --brand-2: #2563eb;
+  /* "A splash of colour, blue": brighter than before, still AA with white text (5.4:1) and on the page (5.1:1). */
+  --brand: #155eef;
+  --brand-2: #0d4fd6;
+  --brand-text: #155eef;
   --brand-ink: #ffffff;
-  --brand-soft: #e7eefe;
+  --brand-soft: #e8f0ff;
+  --sky: #38bdf8;
+  --sky-soft: #e0f4ff;
+  --splash: linear-gradient(135deg, #0f3fc4 0%, #155eef 55%, #1463ff 100%);
   --accent: #f59e0b;
   --ok: #059669;
   --ok-soft: #e6f6ef;
@@ -33,9 +38,11 @@
     --ink: #eef2fa;
     --ink-2: #b4bfd3;
     --ink-3: #8592aa;
-    --brand: #3b82f6;
-    --brand-2: #60a5fa;
+    --brand: #2563eb;
+    --brand-2: #1d4ed8;
+    --brand-text: #6ea8ff;
     --brand-soft: #13254a;
+    --sky-soft: #0b2a3d;
     --ok-soft: #0d2a20;
     --warn-soft: #2d2110;
     --bad-soft: #2f1414;
@@ -51,9 +58,11 @@
   --ink: #eef2fa;
   --ink-2: #b4bfd3;
   --ink-3: #8592aa;
-  --brand: #3b82f6;
-  --brand-2: #60a5fa;
+  --brand: #2563eb;
+  --brand-2: #1d4ed8;
+  --brand-text: #6ea8ff;
   --brand-soft: #13254a;
+  --sky-soft: #0b2a3d;
   --ok-soft: #0d2a20;
   --warn-soft: #2d2110;
   --bad-soft: #2f1414;
@@ -72,6 +81,9 @@
   --color-brand: var(--brand);
   --color-brand-2: var(--brand-2);
   --color-brand-soft: var(--brand-soft);
+  --color-brand-text: var(--brand-text);
+  --color-sky: var(--sky);
+  --color-sky-soft: var(--sky-soft);
   --color-accent: var(--accent);
   --color-ok: var(--ok);
   --color-ok-soft: var(--ok-soft);
@@ -140,18 +152,42 @@ h3,
   }
 }
 
-@keyframes seso-blink {
-  0%, 92%, 100% { transform: scaleY(1); }
-  95% { transform: scaleY(0.1); }
+/*
+ * Brand-coloured text uses its own shade: in dark mode the button blue (which carries white text) is too
+ * dark to read as text on the dark panels, so text-brand switches to a lighter blue there (AA either way).
+ * Unlayered, so it wins over the generated utility.
+ */
+.text-brand,
+.hover\:text-brand:hover {
+  color: var(--brand-text);
 }
+.bg-splash {
+  background: var(--splash);
+  color: #fff;
+}
+
+/* Seso's moves live in components/mascot-svg.ts (shared with the website chat). This is the old gentle float. */
 @keyframes seso-float {
   0%, 100% { transform: translateY(0); }
   50% { transform: translateY(-6px); }
 }
-.seso-eye { transform-origin: center; transform-box: fill-box; animation: seso-blink 5s infinite; }
 .seso-float { animation: seso-float 4s ease-in-out infinite; }
+
+/* Live toasts */
+@keyframes toast-in {
+  from { transform: translateY(12px) scale(0.98); opacity: 0; }
+  to { transform: none; opacity: 1; }
+}
+.toast-in { animation: toast-in 0.22s ease-out; }
+@keyframes typing-dot {
+  0%, 70%, 100% { transform: translateY(0); opacity: 0.4; }
+  35% { transform: translateY(-3px); opacity: 1; }
+}
+.typing-dot { animation: typing-dot 1.2s ease-in-out infinite; }
+.typing-dot:nth-child(2) { animation-delay: 0.15s; }
+.typing-dot:nth-child(3) { animation-delay: 0.3s; }
 @media (prefers-reduced-motion: reduce) {
-  .seso-eye, .seso-float { animation: none; }
+  .seso-float, .toast-in, .typing-dot { animation: none; }
 }
 
 /* ---------------- analytics (feat/analytics): chart tokens. Categorical order validated for colour-blind

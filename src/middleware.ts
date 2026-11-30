@@ -24,6 +24,9 @@ export function middleware(req: NextRequest) {
     "media-src 'self' blob: https:",
     "font-src 'self' data:",
     `connect-src 'self'${dev ? " ws:" : ""}`,
+    // The service worker (/sw.js) and the app manifest are our own files; nothing else may install.
+    "worker-src 'self'",
+    "manifest-src 'self'",
     "frame-ancestors 'none'",
     "base-uri 'self'",
     "form-action 'self' https://checkout.paystack.com https://checkout.flutterwave.com",

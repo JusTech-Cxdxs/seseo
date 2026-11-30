@@ -85,3 +85,19 @@ export async function notifyOwner(businessId: string, subject: string, text: str
   }
   return sent;
 }
+
+/**
+ * Phone alerts to the team (Web Push), queued so the request or job that noticed never waits on push
+ * services. Types and who receives them: lib/push. Does nothing until VAPID keys are configured.
+ */
+export async function alertTeam(
+  businessId: string,
+  type: import("@/lib/push").PushType,
+  data: { conversationId?: string; reason?: string; title?: string; body?: string; paymentId?: string; dedupe?: string } = {},
+) {
+  const { vapidConfig } = await import("@/lib/push");
+  if (!vapidConfig()) return null;
+  const { enqueue } = await import("@/lib/queue");
+  const { dedupe, ...rest } = data;
+  return enqueue("push.send", { businessId, type, ...rest }, { businessId, dedupeKey: dedupe ? `push:${dedupe}` : null, maxAttempts: 3 });
+}

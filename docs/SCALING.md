@@ -31,6 +31,10 @@
 - **Model calls.** Claude calls are the slowest step (seconds). They run in workers, with a fallback model
   when the main one is busy, and the rules engine when no model answers, so a model outage never leaves a
   customer unanswered. The system prompt is cached per business.
+- **Live updates.** The dashboard and website chat stream changes over Server-Sent Events fed by
+  PostgreSQL `LISTEN/NOTIFY`, so any replica can serve any browser without sticky sessions or Redis. Each
+  web process holds one extra connection for `LISTEN` (set `DIRECT_URL` when behind PgBouncer in
+  transaction mode). See docs/REALTIME_AND_APP.md.
 - **Serverless.** On Vercel, `/api/cron` runs every minute and works through the queue for ~45 seconds.
   For steady high volume, run at least one long-lived worker as well.
 

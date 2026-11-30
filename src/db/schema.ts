@@ -14,6 +14,7 @@ import {
   bigint,
   customType,
   pgSequence,
+  bigserial,
 } from "drizzle-orm/pg-core";
 
 /**
@@ -1131,3 +1132,57 @@ export const partnerPayouts = pgTable(
   },
   (t) => [index("partner_payouts_status_idx").on(t.status, t.createdAt)],
 );
+
+// ---------------- realtime (feat/realtime)
+
+/**
+ * Live updates for the dashboard and the website chat. Every change worth showing (a new message, a status,
+ * a hand-over, the agent typing) is stored here and announced with pg_notify on one channel, so every web
+ * replica's listener hears it. The id is the SSE event id: a browser that reconnects with Last-Event-ID
+ * gets what it missed (rows are kept for a day). See lib/realtime and docs/REALTIME_AND_APP.md.
+ */
+export const realtimeEvents = pgTable(
+  "realtime_events",
+  {
+    id: bigserial("id", { mode: "number" }).primaryKey(),
+    businessId: biz(),
+    type: text("type").notNull(),
+    data: jsonb("data").$type<Record<string, unknown>>().notNull().default({}),
+    createdAt: created(),
+  },
+  (t) => [index("realtime_events_business_idx").on(t.businessId, t.id), index("realtime_events_created_idx").on(t.createdAt)],
+);
+
+/** A staff member's phone or browser that accepts Web Push (one row per device). */
+export const pushSubscriptions = pgTable(
+  "push_subscriptions",
+  {
+    id: id(),
+    userId: text("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    endpoint: text("endpoint").notNull(),
+    p256dh: text("p256dh").notNull(),
+    auth: text("auth").notNull(),
+    /** "Chrome on Android", for the settings list. */
+    label: text("label"),
+    failures: integer("failures").notNull().default(0),
+    lastSentAt: timestamp("last_sent_at", { withTimezone: true }),
+    createdAt: created(),
+  },
+  (t) => [uniqueIndex("push_subscriptions_endpoint_uq").on(t.endpoint), index("push_subscriptions_user_idx").on(t.userId)],
+);
+
+/** Which phone alerts a person wants (hand-overs, approvals, transfers, the morning brief, new chats). */
+export const notificationPrefs = pgTable("notification_prefs", {
+  userId: text("user_id").primaryKey().references(() => users.id, { onDelete: "cascade" }),
+  prefs: jsonb("prefs").$type<Record<string, boolean>>().notNull().default({}),
+  updatedAt: updated(),
+});
+
+/** The guided setup at /app/welcome: steps ticked by hand, and whether the owner closed it. */
+export const onboardingProgress = pgTable("onboarding_progress", {
+  businessId: text("business_id").primaryKey().references(() => businesses.id, { onDelete: "cascade" }),
+  done: jsonb("done").$type<string[]>().notNull().default([]),
+  dismissedAt: timestamp("dismissed_at", { withTimezone: true }),
+  completedAt: timestamp("completed_at", { withTimezone: true }),
+  updatedAt: updated(),
+});
